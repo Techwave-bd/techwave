@@ -25,9 +25,6 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
     #[Locked]
     public ?string $testReply = null;
 
-    #[Locked]
-    public ?string $testError = null;
-
     private function workspace(): AutomationWorkspace
     {
         $role = auth()->user()?->role;
@@ -58,8 +55,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
 
         DB::transaction(function () use ($workspace, $data): void {
             $current = AutomationWorkspace::query()->lockForUpdate()->findOrFail($workspace->id);
-            $current->integration_settings = array_filter($data, fn($value) => filled($value))
-                + ($current->integration_settings ?? []);
+            $current->integration_settings = array_filter($data, fn($value) => filled($value)) + ($current->integration_settings ?? []);
             $current->save();
         });
 
@@ -83,16 +79,21 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
     public function sendTestRequest(): void
     {
         $workspace = $this->workspace();
-        $this->reset('testReply', 'testError');
-        $input = $this->validate([
-            'integration.n8n_url' => 'required|url:https|max:2048',
-            'integration.n8n_token' => 'nullable|string|regex:/^\S+$/|max:4096',
-        ])['integration'];
+        $this->reset('testReply');
+        try {
+            $input = $this->validate([
+                'integration.n8n_url' => 'required|url:https|max:2048',
+                'integration.n8n_token' => 'nullable|string|regex:/^\S+$/|max:4096',
+            ])['integration'];
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $this->dispatch('toast', message: $exception->getMessage(), type: 'error');
+            throw $exception;
+        }
 
         $url = Uri::of($input['n8n_url']);
         $path = preg_replace('~/webhook/~', '/webhook-test/', parse_url($input['n8n_url'], PHP_URL_PATH) ?? '', 1);
-        if (! preg_match('~/webhook-test/.+~', $path)) {
-            $this->testError = 'Enter the Production URL or Test URL copied from your n8n Webhook node.';
+        if (!preg_match('~/webhook-test/.+~', $path)) {
+            $this->dispatch('toast', message: 'Enter the Production URL or Test URL copied from your n8n Webhook node.', type: 'error');
             return;
         }
 
@@ -105,47 +106,52 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
             }
         }
         if (blank($token)) {
-            $this->testError = 'Enter the n8n webhook bearer token for this URL.';
+            $this->dispatch('toast', message: 'Enter the n8n webhook bearer token for this URL.', type: 'error');
             return;
         }
 
         $rateKey = 'automation-webhook-test:' . auth()->id();
         if (RateLimiter::tooManyAttempts($rateKey, 5)) {
-            $this->testError = 'Too many test requests. Try again in a minute.';
+            $this->dispatch('toast', message: 'Too many test requests. Try again in a minute.', type: 'error');
             return;
         }
         RateLimiter::hit($rateKey, 60);
 
         try {
-            $result = Http::withToken($token)->withoutRedirecting()->timeout(40)->post((string) $url->withPath($path), [
-                'event_id' => 'test-' . Str::uuid(),
-                'workspace_id' => $workspace->id,
-                'channel' => 'messenger',
-                'conversation_id' => null,
-                'message' => 'Do you offer website design and development?',
-                'history' => [],
-            ]);
+            $result = Http::withToken($token)
+                ->withoutRedirecting()
+                ->timeout(40)
+                ->post((string) $url->withPath($path), [
+                    'event_id' => 'test-' . Str::uuid(),
+                    'workspace_id' => $workspace->id,
+                    'channel' => 'messenger',
+                    'conversation_id' => null,
+                    'message' => 'Do you offer website design and development?',
+                    'history' => [],
+                ]);
         } catch (ConnectionException) {
-            $this->testError = 'Could not reach n8n or the request timed out.';
+            $this->dispatch('toast', message: 'Could not reach n8n or the request timed out.', type: 'error');
             return;
         }
 
-        $this->testError = match ($result->status()) {
+        $error = match ($result->status()) {
             401, 403 => 'n8n rejected the webhook token. Check the Webhook node’s Header Auth credential.',
             404 => 'The test webhook is not listening. Click Listen for test event in n8n and try again.',
             default => $result->successful() ? null : "n8n returned HTTP {$result->status()}. Check the n8n execution.",
         };
-        if ($this->testError !== null) {
+        if ($error !== null) {
+            $this->dispatch('toast', message: $error, type: 'error');
             return;
         }
 
         $reply = $result->json('reply');
-        if (! is_string($reply) || blank($reply)) {
-            $this->testError = 'n8n responded without a reply. Check the Respond to Webhook node.';
+        if (!is_string($reply) || blank($reply)) {
+            $this->dispatch('toast', message: 'n8n responded without a reply. Check the Respond to Webhook node.', type: 'error');
             return;
         }
 
         $this->testReply = Str::limit(str_replace($token, '[redacted]', $reply), 4000);
+        $this->dispatch('toast', message: 'n8n webhook test passed.', type: 'success');
     }
 
     public function with(): array
@@ -167,14 +173,15 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
         </div>
         <a href="{{ route('admin.automation.integration') }}" wire:navigate
             class="inline-flex shrink-0 items-center gap-2 self-start rounded-lg border border-outline-variant bg-white px-3 py-2 text-label-md text-on-surface transition-colors hover:bg-slate-50">
-            <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">integration_instructions</span>
+            <span class="material-symbols-outlined text-[20px] text-primary"
+                aria-hidden="true">integration_instructions</span>
             Setup guide
         </a>
     </div>
 
     @php
-    $fieldClass = 'w-full rounded border border-outline-variant px-4 py-2.5 text-on-surface';
-    $labelClass = 'block font-label-md text-on-surface';
+        $fieldClass = 'w-full rounded border border-outline-variant px-4 py-2.5 text-on-surface';
+        $labelClass = 'block font-label-md text-on-surface';
     @endphp
 
     <form wire:submit="saveIntegration" class="space-y-6">
@@ -195,7 +202,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                             placeholder="https://n8n.example.com/webhook/automation" class="{{ $fieldClass }}">
                     </x-admin.copy-field>
                     @error('integration.n8n_url')
-                    <p class="text-sm text-red-500">{{ $message }}</p>
+                        <p class="text-sm text-red-500">{{ $message }}</p>
                     @enderror
                 </div>
 
@@ -206,7 +213,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                             placeholder="v20.0" class="{{ $fieldClass }}">
                     </x-admin.copy-field>
                     @error('integration.meta_version')
-                    <p class="text-sm text-red-500">{{ $message }}</p>
+                        <p class="text-sm text-red-500">{{ $message }}</p>
                     @enderror
                 </div>
             </div>
@@ -223,23 +230,24 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
 
             <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
                 @foreach (['api_token' => 'Laravel API bearer token', 'n8n_token' => 'n8n webhook bearer token', 'meta_app_secret' => 'Meta app secret', 'meta_verify_token' => 'Meta webhook verify token'] as $key => $label)
-                @php($saved = in_array($key, $savedIntegrationKeys, true))
-                <div class="space-y-2" x-data="{ visible: false, savedToken: '', loadingToken: false }"
-                    x-on:automation-credentials-saved.window="visible = false; savedToken = ''">
-                    <label for="automation-{{ $key }}" class="{{ $labelClass }}">{{ $label }}</label>
-                    <div class="relative">
-                        <input id="automation-{{ $key }}" x-ref="secret" x-show="!savedToken"
-                            type="password" x-bind:type="visible ? 'text' : 'password'"
-                            wire:model="integration.{{ $key }}" autocomplete="new-password"
-                            placeholder="{{ $saved ? '••••••••••••••••' : 'Enter '.$label }}"
-                            class="{{ $fieldClass }} pr-12">
-                        <input x-cloak x-show="savedToken" x-bind:value="savedToken" readonly
-                            aria-label="Saved {{ $label }}" class="{{ $fieldClass }} pr-12">
-                        <button type="button" x-bind:disabled="loadingToken"
-                            x-bind:aria-label="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
-                            x-bind:title="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
-                            x-bind:aria-pressed="visible ? 'true' : 'false'"
-                            x-on:click="
+                    @php($saved = in_array($key, $savedIntegrationKeys, true))
+                    <div class="space-y-2" x-data="{ visible: false, savedToken: '', loadingToken: false }"
+                        x-on:automation-credentials-saved.window="visible = false; savedToken = ''">
+                        <label for="automation-{{ $key }}"
+                            class="{{ $labelClass }}">{{ $label }}</label>
+                        <div class="relative">
+                            <input id="automation-{{ $key }}" x-ref="secret" x-show="!savedToken"
+                                type="password" x-bind:type="visible ? 'text' : 'password'"
+                                wire:model="integration.{{ $key }}" autocomplete="new-password"
+                                placeholder="{{ $saved ? '••••••••••••••••' : 'Enter ' . $label }}"
+                                class="{{ $fieldClass }} pr-12">
+                            <input x-cloak x-show="savedToken" x-bind:value="savedToken" readonly
+                                aria-label="Saved {{ $label }}" class="{{ $fieldClass }} pr-12">
+                            <button type="button" x-bind:disabled="loadingToken"
+                                x-bind:aria-label="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
+                                x-bind:title="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
+                                x-bind:aria-pressed="visible ? 'true' : 'false'"
+                                x-on:click="
                                     if (visible) {
                                         visible = false;
                                         savedToken = '';
@@ -255,47 +263,50 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                                         loadingToken = false;
                                     }
                                 "
-                            class="absolute inset-y-0 right-1 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50">
-                            <span class="material-symbols-outlined text-xl" aria-hidden="true"
-                                x-text="visible ? 'visibility_off' : 'visibility'">visibility</span>
-                        </button>
+                                class="absolute inset-y-0 right-1 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50">
+                                <span class="material-symbols-outlined text-xl" aria-hidden="true"
+                                    x-text="visible ? 'visibility_off' : 'visibility'">visibility</span>
+                            </button>
+                        </div>
+                        @if ($saved)
+                            <p class="text-xs text-secondary">Saved. Leave blank to keep it or enter a new value to
+                                replace it.</p>
+                        @endif
+                        @error('integration.' . $key)
+                            <p class="text-sm text-red-500">{{ $message }}</p>
+                        @enderror
                     </div>
-                    @if ($saved)
-                    <p class="text-xs text-secondary">Saved. Leave blank to keep it or enter a new value to replace it.</p>
-                    @endif
-                    @error('integration.'.$key)
-                    <p class="text-sm text-red-500">{{ $message }}</p>
-                    @enderror
-                </div>
                 @endforeach
             </div>
         </div>
 
         <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 class="text-h3 font-h2 text-on-surface">Test n8n webhook</h2>
-            <p class="text-sm text-secondary">Enter your n8n webhook URL and token above, then click <strong>Listen for test event</strong> in n8n. You can run this test before saving the form. It sends a sample question and displays the reply here.</p>
-            <button type="button" wire:click="sendTestRequest" wire:loading.attr="disabled" wire:target="sendTestRequest"
+            <p class="text-sm text-secondary">Enter your n8n webhook URL and token above, then click <strong>Listen for
+                    test event</strong> in n8n. You can run this test before saving the form. It sends a sample question
+                and displays the reply here.</p>
+            <button type="button" wire:click="sendTestRequest" wire:loading.attr="disabled"
+                wire:target="sendTestRequest"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-outline-variant bg-white px-4 py-2 text-sm font-semibold text-on-surface hover:bg-slate-50 disabled:opacity-60">
                 <span class="material-symbols-outlined text-lg text-primary" aria-hidden="true">send</span>
                 <span wire:loading.remove wire:target="sendTestRequest">Send test request</span>
                 <span wire:loading wire:target="sendTestRequest">Waiting for n8n…</span>
             </button>
-            @if ($testError)
-            <p role="alert" class="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{{ $testError }}</p>
-            @endif
             @if ($testReply)
-            <div role="status" class="space-y-1 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
-                <p class="font-semibold">Reply from n8n</p>
-                <p class="whitespace-pre-wrap break-words">{{ $testReply }}</p>
-            </div>
+                <div class="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-on-surface">
+                    <p class="font-semibold">Reply from n8n</p>
+                    <p class="whitespace-pre-wrap break-words">{{ $testReply }}</p>
+                </div>
             @endif
         </div>
 
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p class="text-body-sm font-body-sm text-secondary">Changes apply to the shared Techwave automation workspace.</p>
+            <p class="text-body-sm font-body-sm text-secondary">Changes apply to the shared Techwave automation
+                workspace.</p>
             <button type="submit" wire:loading.attr="disabled" wire:target="saveIntegration"
                 class="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60">
-                <span wire:loading.remove wire:target="saveIntegration" class="material-symbols-outlined text-[20px]" aria-hidden="true">save</span>
+                <span wire:loading.remove wire:target="saveIntegration" class="material-symbols-outlined text-[20px]"
+                    aria-hidden="true">save</span>
                 <span wire:loading.remove wire:target="saveIntegration">Save integration settings</span>
                 <span wire:loading wire:target="saveIntegration" class="inline-flex items-center gap-2">
                     <span class="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"></span>
