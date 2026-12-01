@@ -1,0 +1,14 @@
+<?php
+
+use App\Http\Controllers\Automation\AutomationController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('v1/automation')->name('automation.')->group(function (): void {
+    Route::get('/meta', [AutomationController::class, 'verify'])->name('webhook');
+    Route::post('/meta', [AutomationController::class, 'receive']);
+    Route::middleware('throttle:120,1')->group(function (): void {
+        Route::get('/manifest', [AutomationController::class, 'manifest'])->name('manifest');
+        Route::get('/sources/{source}/download', [AutomationController::class, 'download'])->whereNumber('source')->name('download');
+        Route::patch('/sources/{source}', [AutomationController::class, 'indexing'])->whereNumber('source')->name('indexing');
+    });
+});

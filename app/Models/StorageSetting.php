@@ -147,12 +147,12 @@ class StorageSetting extends Model
     {
         static::saved(function (): void {
             static::forgetCurrent();
-            Storage::forgetDisk(['public', 'documents']);
+            Storage::forgetDisk(['public', 'documents', 'automation_private']);
         });
 
         static::deleted(function (): void {
             static::forgetCurrent();
-            Storage::forgetDisk(['public', 'documents']);
+            Storage::forgetDisk(['public', 'documents', 'automation_private']);
         });
     }
 

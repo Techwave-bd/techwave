@@ -33,7 +33,7 @@ if (! in_array($uploadsDisk, ['local', 's3'], true)) {
 $legacyPublic = $uploadsDisk === 's3' ? [...$s3, 'root' => 'uploads'] : [
     'driver' => 'local',
     'root' => storage_path('app/public'),
-    'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
+    'url' => rtrim(env('APP_URL', 'http://localhost'), '/') . '/storage',
     'visibility' => 'public',
     'throw' => true,
     'report' => false,
@@ -42,7 +42,7 @@ $legacyPublic = $uploadsDisk === 's3' ? [...$s3, 'root' => 'uploads'] : [
 $legacyDocuments = $uploadsDisk === 's3' ? [...$s3, 'root' => 'documents'] : [
     'driver' => 'local',
     'root' => storage_path('app/private'),
-    'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/private-documents',
+    'url' => rtrim(env('APP_URL', 'http://localhost'), '/') . '/private-documents',
     'serve' => true,
     'throw' => true,
     'report' => false,
@@ -103,6 +103,22 @@ return [
             'disk_name' => 'documents',
             'root' => 'documents',
             'legacy' => $legacyDocuments,
+            'throw' => true,
+            'report' => false,
+        ],
+
+        /* Knowledge documents are private and only served through the
+           automation API, but use the same admin-managed providers. */
+        'automation_private' => [
+            'driver' => 'dual',
+            'disk_name' => 'automation_private',
+            'root' => 'automation',
+            'visibility' => 'private',
+            'legacy' => [
+                'driver' => 'local',
+                'root' => storage_path('app/private/automation'),
+                'throw' => true,
+            ],
             'throw' => true,
             'report' => false,
         ],

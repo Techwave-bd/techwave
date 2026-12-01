@@ -26,7 +26,7 @@
         rel="stylesheet" />
 
     <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet">
-   <link href="https://cdn.jsdelivr.net/npm/quill-table-better@1.2.3/dist/quill-table-better.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/quill-table-better@1.2.3/dist/quill-table-better.css" rel="stylesheet">
 
     <style>
         .material-symbols-outlined {
@@ -41,11 +41,12 @@
         .font-manrope {
             font-family: 'Manrope', sans-serif;
         }
+
         [x-cloak] {
             display: none !important;
         }
     </style>
-    
+
 
     @stack('styles')
 
@@ -76,11 +77,12 @@
 
         {{-- Toast Notifications --}}
         <livewire:common.toast-notification />
+        <livewire:common.confirm-alert />
 
 
         <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
         <script src="https://cdn.jsdelivr.net/npm/quill-table-better@1.2.3/dist/quill-table-better.js"></script>
-        
+
         @stack('scripts')
         @livewireScripts
     </div>

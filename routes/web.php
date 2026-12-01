@@ -514,4 +514,10 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin,manager,
     Route::livewire('/products/create', 'pages::admin.products.form')->name('products.create');
     Route::livewire('/products/{product}/edit', 'pages::admin.products.form')->name('products.edit');
     Route::livewire('/products/{product}/plans', 'pages::admin.products.plans')->name('products.plans');
+
+    //Automation routes
+    Route::livewire('/automation', 'pages::admin.automation.automation')->name('automation');
+    Route::livewire('/automation/credentials', 'pages::admin.automation.credentials')->name('automation.credentials');
+    Route::livewire('/automation/integration', 'pages::admin.automation.integration')->name('automation.integration');
+    Route::livewire('/automation/api-reference', 'pages::admin.automation.api')->name('automation.api');
 });

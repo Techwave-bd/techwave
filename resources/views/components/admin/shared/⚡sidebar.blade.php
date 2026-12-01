@@ -65,9 +65,9 @@ new class extends Component {
             <div class="h-12 w-12 rounded-xl text-white flex items-center justify-center shrink-0">
 
                 @php
-                $logo = $this->siteSetting->logo
-                ? \App\Services\UploadStorage::url($this->siteSetting->logo)
-                : asset('assets/images/logo/logo.png');
+                    $logo = $this->siteSetting->logo
+                        ? \App\Services\UploadStorage::url($this->siteSetting->logo)
+                        : asset('assets/images/logo/logo.png');
                 @endphp
                 <img src="{{ $logo }}" alt="Logo" class="">
             </div>
@@ -94,9 +94,9 @@ new class extends Component {
     </button>
     </div> --}}
 
-    <button @click="sidebarOpen = false" class="lg:hidden p-2 rounded-lg hover:bg-slate-100 text-slate-500">
-        <span class="material-symbols-outlined">close</span>
-    </button>
+        <button @click="sidebarOpen = false" class="lg:hidden p-2 rounded-lg hover:bg-slate-100 text-slate-500">
+            <span class="material-symbols-outlined">close</span>
+        </button>
     </div>
 
 
@@ -129,26 +129,6 @@ new class extends Component {
                 </span>
             </a>
 
-            @if (in_array(auth()->user()?->role, [\App\Enums\UserRole::ADMIN, \App\Enums\UserRole::ADMIN_MANAGER], true))
-                <a href="{{ route('admin.products.index') }}" wire:navigate
-                    @class(['flex items-center gap-3 rounded-xl px-4 py-2.5 transition-all duration-150 hover:bg-slate-100', 'bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm' => (request()->routeIs('admin.products.*') && !request()->routeIs('admin.products.purchases', 'admin.products.licenses*')), 'text-slate-600' => !request()->routeIs('admin.products.*')])>
-                    <span class="material-symbols-outlined shrink-0">inventory_2</span>
-                    <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">All Products</span>
-                </a>
-                <a href="{{ route('admin.products.purchases') }}" wire:navigate
-                    wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
-                    class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition hover:bg-slate-100">
-                    <span class="material-symbols-outlined shrink-0">receipt_long</span>
-                    <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">Product Purchases</span>
-                </a>
-                <a href="{{ route('admin.products.licenses') }}" wire:navigate
-                    wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
-                    class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition hover:bg-slate-100">
-                    <span class="material-symbols-outlined shrink-0">key</span>
-                    <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">NetWatch Licenses</span>
-                </a>
-            @endif
-
             {{-- WHMCS Dropdown --}}
             <div x-data="{ open: {{ request()->routeIs('admin.whmcs.*') ? 'true' : 'false' }} }" class="space-y-1">
                 <button type="button" @click="open = !open"
@@ -170,6 +150,7 @@ new class extends Component {
 
                 <div x-show="open && !sidebarCollapsed" x-collapse
                     class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+                    <!-- WHMCS Dashboard -->
                     <a href="{{ route('admin.whmcs.dashboard') }}" wire:navigate
                         wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                         class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -177,6 +158,7 @@ new class extends Component {
                         <span class="font-manrope text-sm font-medium">Dashboard</span>
                     </a>
 
+                    <!-- WHMCS Invoices -->
                     <a href="{{ route('admin.whmcs.invoices') }}" wire:navigate
                         wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                         class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -184,6 +166,7 @@ new class extends Component {
                         <span class="font-manrope text-sm font-medium">Invoices</span>
                     </a>
 
+                    <!-- WHMCS Users -->
                     <a href="{{ route('admin.whmcs.users') }}" wire:navigate
                         wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                         class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -211,8 +194,9 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+
+                <!-- Orders -->
                 <a href="{{ route('admin.orders.index') }}" wire:navigate
                     wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -220,6 +204,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Orders</span>
                 </a>
 
+                <!-- Bookings -->
                 <a href="{{ route('admin.bookings.index') }}" wire:navigate
                     wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -227,12 +212,24 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Bookings</span>
                 </a>
 
+                <!-- Tool Subscriptions -->
                 <a href="{{ route('admin.tool-subscriptions.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
                     <span class="material-symbols-outlined shrink-0 text-[20px]">subscriptions</span>
                     <span class="font-manrope text-sm font-medium">Subscriptions</span>
                 </a>
+
+                <!-- Product purchase -->
+                @if (in_array(auth()->user()?->role, [\App\Enums\UserRole::ADMIN, \App\Enums\UserRole::ADMIN_MANAGER], true))
+                    <a href="{{ route('admin.products.purchases') }}" wire:navigate
+                        wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                        class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition hover:bg-slate-100">
+                        <span class="material-symbols-outlined shrink-0">receipt_long</span>
+                        <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">Product
+                            Purchases</span>
+                    </a>
+                @endif
             </div>
         </div>
 
@@ -253,8 +250,9 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+
+                <!-- Sales Invoices -->
                 <a href="{{ route('admin.invoices.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -262,12 +260,61 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Invoices</span>
                 </a>
 
+                <!-- Sales Proposals -->
                 <a href="{{ route('admin.proposals.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
                     <span class="material-symbols-outlined shrink-0 text-[20px]">receipt_long</span>
                     <span class="font-manrope text-sm font-medium">Proposals</span>
                 </a>
+            </div>
+        </div>
+
+        <!-- Product Management -->
+        <div x-data="{ open: {{ request()->routeIs('admin.products.*') ? 'true' : 'false' }} }" class="space-y-1">
+            <button type="button" @click="open = !open"
+                class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900 cursor-pointer">
+                <div class="flex items-center gap-3">
+                    <span class="material-symbols-outlined">install_desktop</span>
+
+                    <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">
+                        Products
+                    </span>
+                </div>
+
+                <span x-show="!sidebarCollapsed"
+                    class="material-symbols-outlined text-lg transition-transform duration-200"
+                    :class="open ? 'rotate-180' : ''">
+                    expand_more
+                </span>
+            </button>
+
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+
+                @if (in_array(auth()->user()?->role, [\App\Enums\UserRole::ADMIN, \App\Enums\UserRole::ADMIN_MANAGER], true))
+                    <!-- All Products -->
+                    <a href="{{ route('admin.products.index') }}" wire:navigate @class([
+                        'flex items-center gap-3 rounded-xl px-4 py-2.5 transition-all duration-150 hover:bg-slate-100',
+                        'bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm' =>
+                            request()->routeIs('admin.products.*') &&
+                            !request()->routeIs(
+                                'admin.products.purchases',
+                                'admin.products.licenses*'),
+                        'text-slate-600' => !request()->routeIs('admin.products.*'),
+                    ])>
+                        <span class="material-symbols-outlined shrink-0">inventory_2</span>
+                        <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">All Products</span>
+                    </a>
+
+                    <!-- NetWatch Licenses -->
+                    <a href="{{ route('admin.products.licenses') }}" wire:navigate
+                        wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                        class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition hover:bg-slate-100">
+                        <span class="material-symbols-outlined shrink-0">key</span>
+                        <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">NetWatch
+                            Licenses</span>
+                    </a>
+                @endif
             </div>
         </div>
 
@@ -288,8 +335,9 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+
+                <!-- Product Categories -->
                 <a href="{{ route('admin.categories.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -297,6 +345,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Categories</span>
                 </a>
 
+                <!-- Product Sub-categories -->
                 <a href="{{ route('admin.subcategories.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -304,6 +353,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Sub-categories</span>
                 </a>
 
+                <!-- Service Categories -->
                 <a href="{{ route('admin.services.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -311,6 +361,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Services</span>
                 </a>
 
+                <!-- Service Options -->
                 <a href="{{ route('admin.service-options.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -318,6 +369,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Service Options</span>
                 </a>
 
+                <!-- Service Plans -->
                 <a href="{{ route('admin.service-plans.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -325,6 +377,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Service Plans</span>
                 </a>
 
+                <!-- Plan Addons -->
                 <a href="{{ route('admin.plan-addons.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -332,6 +385,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Plan Addons</span>
                 </a>
 
+                <!-- Service Pricing -->
                 <a href="{{ route('admin.pricing.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -358,8 +412,9 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+
+                <!-- Tool Categories -->
                 <a href="{{ route('admin.tool-categories.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -367,6 +422,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Tool Categories</span>
                 </a>
 
+                <!-- Tools -->
                 <a href="{{ route('admin.tools.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -374,6 +430,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Tools</span>
                 </a>
 
+                <!-- Tool Plans -->
                 <a href="{{ route('admin.tool-plans.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -381,6 +438,7 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Tool Plans</span>
                 </a>
 
+                <!-- Invoice Themes -->
                 <a href="{{ route('admin.invoice-themes.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -407,8 +465,7 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
                 <a href="{{ route('admin.projects.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -440,16 +497,48 @@ new class extends Component {
                         fill="currentColor" />
                 </svg>
             </p>
-
-            <a href="{{ route('admin.workspace.projects.index') }}" wire:navigate
-                wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
-                class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
-                <span class="material-symbols-outlined shrink-0">space_dashboard</span>
-                <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">
-                    Projects
-                </span>
-            </a>
         </div>
+
+        {{-- Automation --}}
+        @if ((auth()->user()?->role->value ?? auth()->user()?->role) === 'admin')
+            <div x-data="{ open: @js(request()->routeIs('admin.automation', 'admin.automation.*')) }" class="space-y-1">
+                <a x-show="sidebarCollapsed" href="{{ route('admin.automation') }}" wire:navigate
+                    aria-label="Automation" title="Automation"
+                    class="flex items-center rounded-xl px-4 py-2.5 text-slate-600 hover:bg-slate-100">
+                    <span class="material-symbols-outlined shrink-0" aria-hidden="true">smart_toy</span>
+                </a>
+                <button type="button" x-show="!sidebarCollapsed" x-on:click="open = !open"
+                    x-bind:aria-expanded="open" aria-controls="admin-automation-navigation"
+                    class="flex w-full cursor-pointer items-center justify-between rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
+                    <span class="flex items-center gap-3">
+                        <span class="material-symbols-outlined shrink-0" aria-hidden="true">smart_toy</span>
+                        <span class="font-manrope text-sm font-medium">Automation</span>
+                    </span>
+                    <span aria-hidden="true" class="material-symbols-outlined text-lg transition-transform"
+                        x-bind:class="open ? 'rotate-180' : ''">expand_more</span>
+                </button>
+                <div id="admin-automation-navigation" x-show="open && !sidebarCollapsed" x-collapse
+                    class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+                    @foreach (['admin.automation' => 'Overview', 'admin.automation.credentials' => 'Credentials', 'admin.automation.integration' => 'API Integration', 'admin.automation.api' => 'API Reference'] as $destination => $label)
+                        <a href="{{ route($destination) }}" wire:navigate
+                            wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                            class="block rounded-xl px-4 py-2.5 font-manrope text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900">
+                            {{ $label }}
+                        </a>
+                    @endforeach
+                </div>
+            </div>
+        @endif
+
+        {{-- Projects --}}
+        <a href="{{ route('admin.workspace.projects.index') }}" wire:navigate
+            wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+            class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
+            <span class="material-symbols-outlined shrink-0">space_dashboard</span>
+            <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">
+                Projects
+            </span>
+        </a>
 
         <!-- Support -->
         <div x-data="{ open: {{ request()->routeIs('admin.contact-messages.*') || request()->routeIs('admin.tickets.*') || request()->routeIs('admin.chats.*') ? 'true' : 'false' }} }" class="space-y-1">
@@ -468,8 +557,7 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
                 <a href="{{ route('admin.contact-messages.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -490,9 +578,10 @@ new class extends Component {
                     <span class="material-symbols-outlined shrink-0 text-[20px]">forum</span>
                     <span class="font-manrope text-sm font-medium">Team Chat</span>
                     @if ($this->unreadChatCount > 0)
-                    <span class="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 font-manrope text-[11px] font-semibold text-white">
-                        {{ $this->unreadChatCount > 99 ? '99+' : $this->unreadChatCount }}
-                    </span>
+                        <span
+                            class="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 font-manrope text-[11px] font-semibold text-white">
+                            {{ $this->unreadChatCount > 99 ? '99+' : $this->unreadChatCount }}
+                        </span>
                     @endif
                 </a>
             </div>
@@ -517,8 +606,7 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
                 <a href="{{ route('admin.visitors.index') }}" wire:navigate
                     wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -552,8 +640,7 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
                 <a href="{{ route('admin.users.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -578,7 +665,7 @@ new class extends Component {
         </div>
 
         <!-- Site Management -->
-        <div x-data="{ open: {{ request()->routeIs('admin.company-logos.*') || request()->routeIs('admin.settings.*') || request()->routeIs('admin.pages.*') || request()->routeIs('admin.icons.*') ? 'true' : 'false' }} }" class="space-y-1">
+        <div x-data="{ open: {{ request()->routeIs('admin.company-logos.*', 'admin.settings.*', 'admin.pages.*', 'admin.icons.*') ? 'true' : 'false' }} }" class="space-y-1">
             <button type="button" @click="open = !open"
                 class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900 cursor-pointer">
                 <div class="flex items-center gap-3">
@@ -594,8 +681,7 @@ new class extends Component {
                 </span>
             </button>
 
-            <div x-show="open && !sidebarCollapsed" x-collapse
-                class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
                 <a href="{{ route('admin.company-logos.index') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
