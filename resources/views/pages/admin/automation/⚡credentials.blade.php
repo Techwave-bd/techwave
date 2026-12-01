@@ -282,9 +282,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
 
         <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 class="text-h3 font-h2 text-on-surface">Test n8n webhook</h2>
-            <p class="text-sm text-secondary">Enter your n8n test webhook URL and token above, then click <strong>Listen for
-                    test event</strong> in n8n. You can run this test before saving the form. It sends a sample question
-                and displays the reply here.</p>
+            <p class="mb-6 text-body-sm font-body-sm text-secondary">Enter your n8n test webhook URL and token above, then click <strong>Listen for
+                    test event</strong> in n8n.</p>
             <button type="button" wire:click="sendTestRequest" wire:loading.attr="disabled"
                 wire:target="sendTestRequest"
                 class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-outline-variant bg-white px-4 py-2 text-sm font-semibold text-on-surface hover:bg-slate-50 disabled:opacity-60">
