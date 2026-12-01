@@ -21,6 +21,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
         <a href="{{ route('admin.automation.api') }}" wire:navigate
             class="inline-block text-sm font-semibold text-primary hover:underline">View all endpoints and API
             examples</a>
+        <a href="#n8n-starter" class="ml-4 inline-block text-sm font-semibold text-primary hover:underline">Jump to n8n
+            starter workflow</a>
 
         <div class="space-y-3 rounded-lg border border-slate-100 bg-surface p-4 text-sm text-secondary">
             <h3 class="font-label-md text-on-surface">Set up Techwave’s workspace</h3>
@@ -75,6 +77,11 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                 <p class="text-sm text-secondary">Copy the node's <strong>Production URL</strong> into <strong>n8n
                         production webhook URL</strong> in Laravel Credentials. Use the HTTPS address of your n8n VPS.
                 </p>
+                <p class="text-sm text-secondary">For a test before publishing, click <strong>Listen for test
+                        event</strong> in n8n and use <strong>Send test request</strong> in <a
+                        href="{{ route('admin.automation.credentials') }}" wire:navigate
+                        class="font-semibold text-primary hover:underline">Automation Credentials</a>. Laravel uses the
+                    test endpoint and displays the reply here in the admin panel.</p>
                 <p class="text-sm text-secondary">Name the Webhook node <strong>Webhook</strong>. In your reply node,
                     set the prompt or message field to <strong>Expression</strong> and paste this to read the customer's
                     message even if the catalog request runs first. Recent messages are in <code>body.history</code>.
@@ -144,8 +151,66 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                         x-on:focus="$event.target.select()" class="{{ $fieldClass }}">
                 </x-admin.copy-field>
             </div>
-            <p class="text-sm text-secondary">Pass the returned services and products to your reply node. Ask it to use
-                the exact catalog URL for a recommendation.</p>
+        </div>
+
+        <div id="n8n-starter" class="scroll-mt-24 space-y-4 rounded-lg border border-slate-100 bg-surface p-4">
+            <h3 class="font-label-md text-on-surface">Build your first n8n reply workflow</h3>
+            <p class="text-sm text-secondary">In n8n, click <strong>Create workflow</strong>, name it <strong>Techwave
+                    Replies</strong>, and connect these four nodes in order.</p>
+            <ol class="list-decimal space-y-3 pl-5 text-sm text-secondary">
+                <li><strong>Webhook:</strong> Name it <code>Webhook</code>. Set the method to <strong>POST</strong> and
+                    the path to <code>techwave-replies</code>. Select <strong>Header Auth</strong> with name
+                    <code>Authorization</code> and value <code>Bearer YOUR_N8N_WEBHOOK_TOKEN</code>. Set
+                    <strong>Respond</strong> to <strong>Using Respond to Webhook Node</strong>.</li>
+                <li><strong>HTTP Request:</strong> Name it <code>Get Techwave Catalog</code>. Use <strong>GET</strong>,
+                    the manifest URL from step 4, and <strong>Bearer Auth</strong> with your Laravel API bearer token.
+                    Use the current Expose HTTPS hostname for a local test, or your live Laravel hostname for
+                    production.</li>
+                <li><strong>Basic LLM Chain:</strong> Connect your chat model, such as Google Gemini, to the
+                    <strong>Model</strong> port. Set <strong>Source for Prompt</strong> to <strong>Define
+                        below</strong>. Switch the <strong>Prompt (User Message)</strong> field to
+                    <strong>Expression</strong> and paste the prompt below.</li>
+                <li><strong>Respond to Webhook:</strong> Set <strong>Respond With</strong> to <strong>JSON</strong>.
+                    Switch <strong>Response Body</strong> to <strong>Expression</strong> and paste the reply expression
+                    below.</li>
+            </ol>
+            <div class="space-y-2">
+                <p class="text-sm font-semibold text-on-surface">Basic LLM Chain prompt</p>
+                <x-admin.copy-field label="Techwave reply prompt">
+                    <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>You are Techwave's customer support assistant.
+Reply in the customer's language. Recommend a relevant service using its exact catalog URL.
+Ask one short follow-up when the request is unclear. Never invent prices or links.
+
+Customer message:
+@{{ $('Webhook').first().json.body.message }}
+
+Recent messages:
+@{{ JSON.stringify($('Webhook').first().json.body.history || []) }}
+
+Catalog:
+@{{ JSON.stringify({
+    services: $('Get Techwave Catalog').first().json.services,
+    products: $('Get Techwave Catalog').first().json.products
+}) }}
+
+Retrieved knowledge:
+@{{ JSON.stringify($json.knowledge_context || []) }}</code></pre>
+                </x-admin.copy-field>
+            </div>
+            <div class="space-y-2">
+                <p class="text-sm font-semibold text-on-surface">Respond to Webhook expression</p>
+                <x-admin.copy-field label="reply response expression">
+                    <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>@{{ {
+    reply: $json.text
+} }}</code></pre>
+                </x-admin.copy-field>
+            </div>
+            <p class="text-sm text-secondary">Open the Webhook node, click <strong>Listen for test event</strong>, then
+                click <strong>Send test request</strong> in <a href="{{ route('admin.automation.credentials') }}"
+                    wire:navigate class="font-semibold text-primary hover:underline">Automation Credentials</a>. If the
+                LLM output uses a different field for its answer, replace <code>$json.text</code> with that field. Once
+                Techwave displays the reply, publish the workflow and save its <strong>Production URL</strong> in
+                Credentials.</p>
         </div>
 
         <div class="space-y-3 rounded border border-outline-variant bg-surface p-4 text-sm text-secondary">
