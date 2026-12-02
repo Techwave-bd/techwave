@@ -84,6 +84,19 @@ return [
             ]) : [],
         ],
 
+        'knowledge' => [
+            'driver' => 'pgsql',
+            'host' => env('KNOWLEDGE_DB_HOST', '127.0.0.1'),
+            'port' => env('KNOWLEDGE_DB_PORT', '5432'),
+            'database' => env('KNOWLEDGE_DB_DATABASE'),
+            'username' => env('KNOWLEDGE_DB_USERNAME'),
+            'password' => env('KNOWLEDGE_DB_PASSWORD', ''),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'search_path' => 'knowledge,public',
+            'sslmode' => env('KNOWLEDGE_DB_SSLMODE', 'prefer'),
+        ],
+
         'pgsql' => [
             'driver' => 'pgsql',
             'url' => env('DB_URL'),
@@ -149,7 +162,7 @@ return [
 
         'options' => [
             'cluster' => env('REDIS_CLUSTER', 'redis'),
-            'prefix' => env('REDIS_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')).'-database-'),
+            'prefix' => env('REDIS_PREFIX', Str::slug((string) env('APP_NAME', 'laravel')) . '-database-'),
             'persistent' => env('REDIS_PERSISTENT', false),
         ],
 

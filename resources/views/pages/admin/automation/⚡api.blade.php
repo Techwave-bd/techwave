@@ -105,6 +105,60 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
                     '200 returns audio. 401 means authentication failed. 404 means the voice message is unavailable. 502 means Meta did not provide the audio.',
             ],
             [
+                'method' => 'POST',
+                'title' => 'Ingest knowledge chunks',
+                'url' => route('automation.knowledge.ingest'),
+                'auth' => 'Authorization: Bearer YOUR_LARAVEL_API_TOKEN',
+                'request' => [
+                    'workspace_id' => 1,
+                    'source_id' => 12,
+                    'source_revision' => $revision,
+                    'chunks' => [
+                        [
+                            'chunk_index' => 0,
+                            'text' => 'Website development details',
+                            'metadata' => ['page' => 1],
+                            'embedding' => [0.12, 0.34],
+                        ],
+                    ],
+                ],
+                'response' => ['status' => 'indexed', 'chunks' => 1],
+                'note' =>
+                    'Send all chunks for one source revision in a single request, up to 100 chunks. A retry replaces that source snapshot without duplicates. The example embedding is abbreviated. Send the full vector from n8n.',
+                'status' =>
+                    '200 confirms storage and marks the source indexed. 401 means invalid credentials, 403 means a workspace mismatch, 404 means the source is unavailable, 409 means the revision changed, and 422 means invalid input.',
+            ],
+            [
+                'method' => 'POST',
+                'title' => 'Search indexed knowledge',
+                'url' => route('automation.knowledge.search'),
+                'auth' => 'Authorization: Bearer YOUR_LARAVEL_API_TOKEN',
+                'request' => [
+                    'workspace_id' => 1,
+                    'query' => 'Do you build e-commerce sites?',
+                    'embedding' => [0.12, 0.34],
+                    'source_id' => 12,
+                    'source_revision' => $revision,
+                    'limit' => 5,
+                ],
+                'response' => [
+                    'matches' => [
+                        [
+                            'source_id' => 12,
+                            'source_revision' => $revision,
+                            'chunk_index' => 0,
+                            'text' => 'Website development details',
+                            'metadata' => ['page' => 1],
+                            'similarity' => 0.92,
+                        ],
+                    ],
+                ],
+                'note' =>
+                    'Embed the query in n8n using the same model and dimensions as ingestion. The example vector is abbreviated. Source ID and revision filters are optional. Use the matches array as knowledge_context in the reply prompt.',
+                'status' =>
+                    '200 returns cosine similarity results for enabled, indexed, current sources in this workspace. No matches returns an empty array. 401 means invalid credentials, 403 means a workspace mismatch, and 422 means invalid input.',
+            ],
+            [
                 'method' => 'PATCH',
                 'title' => 'Report indexing status',
                 'url' => route('automation.indexing', ['source' => 'SOURCE_ID']),

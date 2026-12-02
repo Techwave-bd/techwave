@@ -192,7 +192,136 @@ class AutomationController extends Controller
         return response()->noContent();
     }
 
-    private function workspace(Request $request): object
+    public function ingestKnowledge(Request $request)
+    {
+        $workspace = $this->knowledgeWorkspace($request);
+        $data = $request->validate([
+            'source_id' => 'required|integer|min:1',
+            'source_revision' => 'required|uuid',
+            'chunks' => 'required|array|list|max:100',
+            'chunks.*' => 'required|array:chunk_index,text,metadata,embedding',
+            'chunks.*.chunk_index' => 'required|integer|min:0|max:2147483647|distinct',
+            'chunks.*.text' => 'required|string|max:12000',
+            'chunks.*.metadata' => 'sometimes|array|max:30',
+            'chunks.*.embedding' => $this->embeddingRules(),
+        ]);
+
+        DB::transaction(function () use ($workspace, $data): void {
+            $source = DB::table('automation_sources')->where('workspace_id', $workspace->id)
+                ->where('enabled', true)->where('id', $data['source_id']);
+            $current = (clone $source)->lockForUpdate()->first();
+            abort_unless($current, 404);
+            abort_unless(strtolower($current->revision) === strtolower($data['source_revision']), 409, 'Source revision has changed.');
+
+            $knowledge = DB::connection('knowledge');
+            $knowledge->transaction(function () use ($knowledge, $workspace, $current, $data): void {
+                $knowledge->table('knowledge.chunks')->where('workspace_id', $workspace->id)
+                    ->where('source_id', $current->id)->delete();
+
+                $knowledge->table('knowledge.chunks')->insert(array_map(
+                    fn (array $chunk) => [
+                        'workspace_id' => $workspace->id,
+                        'source_id' => $current->id,
+                        'source_revision' => $current->revision,
+                        'chunk_index' => $chunk['chunk_index'],
+                        'content' => $chunk['text'],
+                        'metadata' => json_encode((object) ($chunk['metadata'] ?? []), JSON_THROW_ON_ERROR),
+                        'embedding' => $this->vector($chunk['embedding']),
+                    ],
+                    $data['chunks'],
+                ));
+            });
+
+            $source->update(['status' => 'indexed']);
+        });
+
+        return response()->json(['status' => 'indexed', 'chunks' => count($data['chunks'])]);
+    }
+
+    public function searchKnowledge(Request $request)
+    {
+        $workspace = $this->knowledgeWorkspace($request);
+        $data = $request->validate([
+            'query' => 'required|string|max:4000',
+            'embedding' => $this->embeddingRules(),
+            'source_id' => 'sometimes|integer|min:1',
+            'source_revision' => 'sometimes|uuid',
+            'limit' => 'sometimes|integer|min:1|max:30',
+        ]);
+
+        $matches = DB::transaction(function () use ($workspace, $data) {
+            $sources = DB::table('automation_sources')->where('workspace_id', $workspace->id)
+                ->where('enabled', true)->where('status', 'indexed');
+            if (isset($data['source_id'])) {
+                $sources->where('id', $data['source_id']);
+            }
+            if (isset($data['source_revision'])) {
+                $sources->where('revision', strtolower($data['source_revision']));
+            }
+            $current = $sources->sharedLock()->get(['id', 'revision']);
+            if ($current->isEmpty()) {
+                return [];
+            }
+
+            return DB::connection('knowledge')->table('knowledge.chunks')
+                ->where('workspace_id', $workspace->id)
+                ->whereRaw('vector_dims(embedding) = ?', [count($data['embedding'])])
+                ->where(function ($query) use ($current): void {
+                    foreach ($current as $source) {
+                        $query->orWhere(fn ($pair) => $pair
+                            ->where('source_id', $source->id)->where('source_revision', $source->revision));
+                    }
+                })
+                ->select(['source_id', 'source_revision', 'chunk_index', 'content as text', 'metadata'])
+                ->selectRaw('1 - (embedding <=> CAST(? AS vector)) AS similarity', [$this->vector($data['embedding'])])
+                ->orderByDesc('similarity')->orderBy('source_id')->orderBy('chunk_index')
+                ->limit($data['limit'] ?? 5)->get()->map(function ($chunk) {
+                    $chunk->metadata = json_decode($chunk->metadata, false, 512, JSON_THROW_ON_ERROR);
+                    $chunk->similarity = (float) $chunk->similarity;
+
+                    return $chunk;
+                });
+        });
+
+        return response()->json(['matches' => $matches])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function knowledgeWorkspace(Request $request): AutomationWorkspace
+    {
+        $workspace = $this->workspace($request);
+        $data = $request->validate(['workspace_id' => 'required|integer|min:1']);
+        abort_unless((int) $data['workspace_id'] === (int) $workspace->id, 403);
+
+        return $workspace;
+    }
+
+    private function embeddingRules(): array
+    {
+        return [
+            'bail', 'required', 'array', 'list', 'size:'.config('automation.knowledge_dimensions'),
+            function (string $attribute, array $values, \Closure $fail): void {
+                $hasSignal = false;
+                foreach ($values as $value) {
+                    if ((! is_int($value) && ! is_float($value)) || ! is_finite($value) || abs($value) > 1e15) {
+                        $fail('The :attribute must contain finite JSON numbers within ±1e15.');
+
+                        return;
+                    }
+                    $hasSignal = $hasSignal || abs($value) >= 1e-15;
+                }
+                if (! $hasSignal) {
+                    $fail('The :attribute must have a nonzero magnitude.');
+                }
+            },
+        ];
+    }
+
+    private function vector(array $embedding): string
+    {
+        return json_encode($embedding, JSON_THROW_ON_ERROR);
+    }
+
+    private function workspace(Request $request): AutomationWorkspace
     {
         $workspace = AutomationWorkspace::query()->where('key', 'techwave')->first();
         $token = AutomationWorkspace::integration($workspace)['api_token'] ?? null;

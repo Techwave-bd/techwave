@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'knowledge_dimensions' => (int) env('KNOWLEDGE_EMBEDDING_DIMENSIONS', 768),
     'api_token' => env('AUTOMATION_API_TOKEN'),
     'n8n_url' => env('AUTOMATION_N8N_URL'),
     'n8n_token' => env('AUTOMATION_N8N_TOKEN'),
