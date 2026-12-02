@@ -8,6 +8,7 @@ Route::prefix('v1/automation')->name('automation.')->group(function (): void {
     Route::post('/meta', [AutomationController::class, 'receive']);
     Route::middleware('throttle:120,1')->group(function (): void {
         Route::get('/manifest', [AutomationController::class, 'manifest'])->name('manifest');
+        Route::get('/messages/{message}/voice', [AutomationController::class, 'voice'])->whereNumber('message')->name('voice');
         Route::get('/sources/{source}/download', [AutomationController::class, 'download'])->whereNumber('source')->name('download');
         Route::patch('/sources/{source}', [AutomationController::class, 'indexing'])->whereNumber('source')->name('indexing');
     });

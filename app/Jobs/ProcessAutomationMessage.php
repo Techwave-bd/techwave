@@ -45,14 +45,32 @@ class ProcessAutomationMessage implements ShouldQueue
             ->latest('id')->limit(12)->get(['direction', 'body'])->reverse()->values();
         $workspace = AutomationWorkspace::query()->findOrFail($channel->workspace_id);
         $integration = AutomationWorkspace::integration($workspace);
-        $reply = Http::withToken($integration['n8n_token'])->withoutRedirecting()->timeout(40)->post($integration['n8n_url'], [
+        $payload = [
             'event_id' => 'message-'.$message->id,
             'workspace_id' => $channel->workspace_id,
             'channel' => $channel->platform,
             'conversation_id' => $conversation->id,
             'message' => $message->body,
             'history' => $history,
-        ])->throw()->json('reply');
+        ];
+        if ($message->voice_reference !== null) {
+            $payload['audio_url'] = route('automation.voice', $message->id);
+        }
+
+        $result = Http::withToken($integration['n8n_token'])->withoutRedirecting()->timeout(40)
+            ->post($integration['n8n_url'], $payload)->throw();
+        if ($message->voice_reference !== null) {
+            $transcript = $result->json('transcript');
+            if (is_string($transcript) && filled($transcript)) {
+                (clone $messages)->where('id', $message->id)->update([
+                    'body' => mb_substr(trim($transcript), 0, 10000), 'updated_at' => now(),
+                ]);
+            } else {
+                // Older text-only workflows may respond to the voice placeholder.
+                $result = null;
+            }
+        }
+        $reply = $result?->json('reply');
         $reply = is_string($reply) && filled($reply) ? $reply : $workspace->fallback;
         if (blank($reply) || DB::table('automation_conversations')->where('id', $conversation->id)->value('paused')
             || ! DB::table('automation_channels')->where('id', $channel->id)->value('enabled')) {

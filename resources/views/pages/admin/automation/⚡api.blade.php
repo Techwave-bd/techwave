@@ -95,6 +95,16 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
                     '200 streams the file. 401 means authentication failed. 404 means the source is unavailable, disabled, or has no file.',
             ],
             [
+                'method' => 'GET',
+                'title' => 'Download a private voice message',
+                'url' => route('automation.voice', ['message' => 'MESSAGE_ID']),
+                'auth' => 'Authorization: Bearer YOUR_LARAVEL_API_TOKEN',
+                'note' =>
+                    'Use audio_url from the incoming n8n webhook body. Set Response Format to File and output field to data. Return transcript with reply so Laravel can save it to conversation history.',
+                'status' =>
+                    '200 returns audio. 401 means authentication failed. 404 means the voice message is unavailable. 502 means Meta did not provide the audio.',
+            ],
+            [
                 'method' => 'PATCH',
                 'title' => 'Report indexing status',
                 'url' => route('automation.indexing', ['source' => 'SOURCE_ID']),
@@ -156,7 +166,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
         <p class="text-sm text-secondary">Laravel sends a POST to the n8n Production URL saved in Credentials with the
             n8n webhook bearer token. The JSON body contains <code>event_id</code>, <code>workspace_id</code>,
             <code>channel</code>, <code>conversation_id</code>, <code>message</code>, and <code>history</code>. Each
-            history item contains <code>direction</code> and <code>body</code>.</p>
+            history item contains <code>direction</code> and <code>body</code>.
+        </p>
         <p class="text-sm text-secondary">Return HTTP 200 with this JSON within 40 seconds. The reply value should
             contain your workflow's generated text.</p>
         <x-admin.copy-field label="n8n reply JSON">

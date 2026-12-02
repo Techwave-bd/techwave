@@ -9,6 +9,7 @@ use App\Models\Product;
 use App\Models\Service;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 
 class AutomationController extends Controller
@@ -41,7 +42,11 @@ class AutomationController extends Controller
                         $this->recordDelivery('messenger', $entry['id'] ?? '', $messageId, 'delivered');
                     }
                     if (! ($event['message']['is_echo'] ?? false)) {
-                        $this->storeMessage('messenger', $entry['id'] ?? '', $event['sender']['id'] ?? '', $event['message']['mid'] ?? '', $event['message']['text'] ?? '');
+                        $message = $event['message'] ?? [];
+                        $audio = collect($message['attachments'] ?? [])->firstWhere('type', 'audio');
+                        $url = $audio['payload']['url'] ?? null;
+                        $this->storeMessage('messenger', $entry['id'] ?? '', $event['sender']['id'] ?? '', $message['mid'] ?? '', $message['text'] ?? '',
+                            is_string($url) && $this->isMetaMediaUrl($url) ? $url : null);
                     }
                 }
             } elseif ($request->input('object') === 'whatsapp_business_account') {
@@ -51,7 +56,9 @@ class AutomationController extends Controller
                         $this->recordDelivery('whatsapp', $value['metadata']['phone_number_id'] ?? '', $status['id'] ?? '', $status['status'] ?? '');
                     }
                     foreach ($value['messages'] ?? [] as $message) {
-                        $this->storeMessage('whatsapp', $value['metadata']['phone_number_id'] ?? '', $message['from'] ?? '', $message['id'] ?? '', $message['text']['body'] ?? '');
+                        $mediaId = ($message['type'] ?? null) === 'audio' ? ($message['audio']['id'] ?? null) : null;
+                        $this->storeMessage('whatsapp', $value['metadata']['phone_number_id'] ?? '', $message['from'] ?? '', $message['id'] ?? '', $message['text']['body'] ?? '',
+                            is_string($mediaId) && ctype_digit($mediaId) ? $mediaId : null);
                     }
                 }
             }
@@ -92,6 +99,85 @@ class AutomationController extends Controller
         return Storage::disk('automation_private')->download($document->path, $document->filename, [
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    public function voice(Request $request, int $message)
+    {
+        $workspace = $this->workspace($request);
+        $voice = DB::table('automation_messages as messages')
+            ->join('automation_conversations as conversations', 'conversations.id', '=', 'messages.conversation_id')
+            ->join('automation_channels as channels', 'channels.id', '=', 'conversations.channel_id')
+            ->where('channels.workspace_id', $workspace->id)
+            ->where('messages.id', $message)->where('messages.direction', 'incoming')
+            ->whereNotNull('messages.voice_reference')
+            ->first(['messages.voice_reference', 'channels.platform', 'channels.external_id', 'channels.access_token']);
+        abort_unless($voice, 404);
+
+        $url = decrypt($voice->voice_reference);
+        $client = Http::withoutRedirecting()->connectTimeout(4)->timeout(12);
+        try {
+            if ($voice->platform === 'whatsapp') {
+                $client->withToken(decrypt($voice->access_token));
+                $version = AutomationWorkspace::integration($workspace)['meta_version'];
+                $metadata = $client->get('https://graph.facebook.com/'.$version.'/'.$url, [
+                    'phone_number_id' => $voice->external_id,
+                ]);
+                $url = $metadata->successful() ? $metadata->json('url') : null;
+            }
+            abort_unless(is_string($url) && $this->isMetaMediaUrl($url), 502, 'Meta audio URL unavailable.');
+            $media = $client->withOptions(['stream' => true, 'read_timeout' => 5])->get($url);
+        } catch (\Illuminate\Http\Client\ConnectionException) {
+            abort(502, 'Unable to fetch audio from Meta.');
+        }
+        abort_unless($media->successful(), 502, 'Meta audio download failed.');
+
+        $type = strtolower(trim(explode(';', $media->header('Content-Type'))[0]));
+        $extension = match ($type) {
+            'audio/ogg', 'application/ogg' => 'ogg',
+            'audio/mpeg', 'audio/mp3' => 'mp3',
+            'audio/mp4', 'audio/m4a', 'audio/x-m4a', 'video/mp4' => 'm4a',
+            'audio/wav', 'audio/x-wav' => 'wav',
+            'audio/aac' => 'aac',
+            'audio/amr' => 'amr',
+            'audio/webm' => 'webm',
+            default => null,
+        };
+        abort_unless($extension, 415, 'Unsupported voice format.');
+        $maxBytes = 16 * 1024 * 1024;
+        abort_if((int) $media->header('Content-Length') > $maxBytes, 413);
+        $stream = $media->toPsrResponse()->getBody();
+        $audio = '';
+        try {
+            while (! $stream->eof() && strlen($audio) <= $maxBytes) {
+                $chunk = $stream->read(min(65536, $maxBytes + 1 - strlen($audio)));
+                abort_if($chunk === '' && ! $stream->eof(), 502, 'Meta audio download stalled.');
+                $audio .= $chunk;
+            }
+        } catch (\RuntimeException) {
+            abort(502, 'Meta audio download interrupted.');
+        } finally {
+            $stream->close();
+        }
+        abort_unless(is_string($audio) && $audio !== '', 502, 'Meta returned no audio.');
+        abort_if(strlen($audio) > $maxBytes, 413);
+
+        return response($audio, 200, [
+            'Content-Type' => $type,
+            'Content-Disposition' => 'attachment; filename="voice.'.$extension.'"',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    private function isMetaMediaUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        $host = strtolower($parts['host'] ?? '');
+
+        return ($parts['scheme'] ?? '') === 'https'
+            && ! isset($parts['user']) && ! isset($parts['pass'])
+            && ($parts['port'] ?? 443) === 443
+            && (str_ends_with($host, '.fbcdn.net') || str_ends_with($host, '.fbsbx.com'));
     }
 
     public function indexing(Request $request, int $source)
@@ -143,7 +229,7 @@ class AutomationController extends Controller
             ->update(['status' => $status, 'updated_at' => now()]);
     }
 
-    private function storeMessage(string $platform, string $account, string $sender, string $externalId, string $body): void
+    private function storeMessage(string $platform, string $account, string $sender, string $externalId, string $body, ?string $voiceReference = null): void
     {
         if ($sender === '' || $externalId === '') {
             return;
@@ -155,7 +241,11 @@ class AutomationController extends Controller
             return;
         }
 
-        DB::transaction(function () use ($channel, $sender, $externalId, $body): void {
+        if ($voiceReference !== null && blank($body)) {
+            $body = 'Voice message';
+        }
+
+        DB::transaction(function () use ($channel, $sender, $externalId, $body, $voiceReference): void {
             $now = now();
             DB::table('automation_conversations')->insertOrIgnore([
                 'channel_id' => $channel->id, 'sender_id' => $sender, 'created_at' => $now, 'updated_at' => $now,
@@ -169,6 +259,7 @@ class AutomationController extends Controller
 
             $id = $messages->insertGetId([
                 'conversation_id' => $conversation->id, 'external_id' => $externalId, 'direction' => 'incoming',
+                'voice_reference' => $voiceReference === null ? null : encrypt($voiceReference),
                 'body' => $body, 'status' => 'received', 'created_at' => $now, 'updated_at' => $now,
             ]);
             DB::table('automation_conversations')->where('id', $conversation->id)->update(['updated_at' => $now]);

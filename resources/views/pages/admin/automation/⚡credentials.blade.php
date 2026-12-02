@@ -294,7 +294,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
             @if ($testReply)
                 <div class="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-on-surface">
                     <p class="font-semibold">Reply from n8n</p>
-                    <p class="whitespace-pre-wrap break-words">{{ $testReply }}</p>
+                    <p class="whitespace-pre-wrap wrap-break-word">{{ $testReply }}</p>
                 </div>
             @endif
         </div>

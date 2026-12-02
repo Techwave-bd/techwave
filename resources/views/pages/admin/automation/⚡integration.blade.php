@@ -67,7 +67,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                     <strong>Webhook</strong> node. Set <strong>HTTP Method</strong> to <strong>POST</strong> and
                     <strong>Authentication</strong> to <strong>Header Auth</strong>. Create a credential using the name
                     and value below. Replace <code>YOUR_N8N_WEBHOOK_TOKEN</code> with the second token and keep the
-                    space after <code>Bearer</code>.</p>
+                    space after <code>Bearer</code>.
+                </p>
                 <x-admin.copy-field label="Authorization header name">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>Authorization</code></pre>
                 </x-admin.copy-field>
@@ -94,7 +95,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                     JSON below within 40 seconds. Publish or activate the workflow so its Production URL is available.
                     <a href="https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/"
                         target="_blank" rel="noopener noreferrer" class="font-semibold text-primary hover:underline">n8n
-                        Webhook setup</a></p>
+                        Webhook setup</a>
+                </p>
                 <x-admin.copy-field label="reply JSON">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>{"reply":"Here is the service that matches your request."}</code></pre>
                 </x-admin.copy-field>
@@ -143,7 +145,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                 for JSON requests. <a
                     href="https://docs.n8n.io/integrations/builtin/credentials/httprequest/#using-bearer-auth"
                     target="_blank" rel="noopener noreferrer" class="font-semibold text-primary hover:underline">n8n
-                    Bearer Auth setup</a></p>
+                    Bearer Auth setup</a>
+            </p>
             <div class="space-y-2">
                 <label for="manifest-url" class="{{ $labelClass }}">GET · Knowledge sources and catalog</label>
                 <x-admin.copy-field label="GET · Knowledge sources and catalog">
@@ -161,7 +164,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                 <li><strong>Webhook:</strong> Name it <code>Webhook</code>. Set the method to <strong>POST</strong> and
                     the path to <code>techwave-replies</code>. Select <strong>Header Auth</strong> with name
                     <code>Authorization</code> and value <code>Bearer YOUR_N8N_WEBHOOK_TOKEN</code>. Set
-                    <strong>Respond</strong> to <strong>Using Respond to Webhook Node</strong>.</li>
+                    <strong>Respond</strong> to <strong>Using Respond to Webhook Node</strong>.
+                </li>
                 <li><strong>HTTP Request:</strong> Name it <code>Get Techwave Catalog</code>. Use <strong>GET</strong>,
                     the manifest URL from step 4, and <strong>Bearer Auth</strong> with your Laravel API bearer token.
                     Use the current Expose HTTPS hostname for a local test, or your live Laravel hostname for
@@ -169,7 +173,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                 <li><strong>Basic LLM Chain:</strong> Connect your chat model, such as Google Gemini, to the
                     <strong>Model</strong> port. Set <strong>Source for Prompt</strong> to <strong>Define
                         below</strong>. Switch the <strong>Prompt (User Message)</strong> field to
-                    <strong>Expression</strong> and paste the prompt below.</li>
+                    <strong>Expression</strong> and paste the prompt below.
+                </li>
                 <li><strong>Respond to Webhook:</strong> Set <strong>Respond With</strong> to <strong>JSON</strong>.
                     Switch <strong>Response Body</strong> to <strong>Expression</strong> and paste the reply expression
                     below.</li>
@@ -214,6 +219,38 @@ Retrieved knowledge:
         </div>
 
         <div class="space-y-3 rounded border border-outline-variant bg-surface p-4 text-sm text-secondary">
+            <h3 class="font-label-md text-on-surface">Voice messages in Techwave Replies</h3>
+            <ol class="list-decimal space-y-3 pl-5">
+                <li>After <strong>Webhook</strong>, add an <strong>If</strong> node. Set the string expression
+                    <code>@{{ $json.body.audio_url || '' }}</code> to <strong>is not empty</strong>.
+                    Connect False to your existing catalog or knowledge lookup.
+                </li>
+                <li>On True, add an <strong>HTTP Request</strong> node. Use GET and
+                    <code>@{{ $json.body.audio_url }}</code> as the URL. Select the Laravel API bearer credential,
+                    turn off redirects, and set the response format to <strong>File</strong> with output field
+                    <code>data</code>.
+                </li>
+                <li>Add an audio transcription node on the True branch using binary field <code>data</code>.
+                    Follow it with an <strong>Edit Fields</strong> node named <strong>Voice Transcript</strong> and map
+                    its
+                    text output to <code>transcript</code>. Connect this node to the same lookup as the False branch.
+                </li>
+                <li>Replace the customer message expression in the prompt with
+                    <code>@{{ $('Webhook').first().json.body.audio_url ? $('Voice Transcript').first().json.transcript : $('Webhook').first().json.body.message }}</code>.
+                </li>
+                <li>Set the JSON response body to
+                    <code>@{{ {
+    reply: $json.text,
+    ...($('Webhook').first().json.body.audio_url ? {
+        transcript: $('Voice Transcript').first().json.transcript
+    } : {})
+} }}</code>.
+                    Publish the workflow and send a real voice note. The Credentials test sends text.
+                </li>
+            </ol>
+        </div>
+
+        <div class="space-y-3 rounded border border-outline-variant bg-surface p-4 text-sm text-secondary">
             <h3 id="knowledge-indexing" class="font-label-md text-on-surface">5. Set up document and website indexing
             </h3>
             <ol class="list-decimal space-y-3 pl-5">
@@ -221,11 +258,13 @@ Retrieved knowledge:
                     from step 4. After the manifest request, add a <strong>Split Out</strong> node and name it
                     <strong>Split Sources</strong>. Set <strong>Field to Split Out</strong> to <code>sources</code>,
                     <strong>Include</strong> to <strong>Selected Other Fields</strong> with <code>workspace_id</code>,
-                    and <strong>Destination Field Name</strong> to <code>source</code>.</li>
+                    and <strong>Destination Field Name</strong> to <code>source</code>.
+                </li>
                 <li>For items with a <code>source.download_url</code>, add an HTTP Request node. Use
                     <strong>GET</strong>, the Laravel Bearer Auth credential, and <strong>File</strong> as the response
                     format. Set the URL field to <strong>Expression</strong> and paste this. Laravel supplies the full
-                    download URL for each file.</li>
+                    download URL for each file.
+                </li>
             </ol>
             <x-admin.copy-field label="document download expression">
                 <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3"><code>@{{ $json.source.download_url }}</code></pre>
@@ -242,7 +281,8 @@ Retrieved knowledge:
             </x-admin.copy-field>
             <p>Send JSON with <code>revision</code> from <code>Split Sources → source.revision</code> and
                 <code>status</code> set to <code>indexed</code> after success or <code>failed</code> after an indexing
-                error.</p>
+                error.
+            </p>
             <p>In the Replies workflow, search the vector store with the customer's question before generating the
                 reply. Use the same embeddings model and filter to the workspace and currently indexed source revisions
                 from the manifest.</p>

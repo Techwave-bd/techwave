@@ -8,7 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class AutomationMessage extends Model
 {
-        public function conversation(): BelongsTo
+    protected $hidden = ['voice_reference'];
+
+    public function conversation(): BelongsTo
     {
         return $this->belongsTo(AutomationConversation::class, 'conversation_id');
     }
