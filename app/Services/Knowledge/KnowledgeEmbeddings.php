@@ -14,10 +14,20 @@ class KnowledgeEmbeddings
         return 'openai:'.config('automation.knowledge_embedding_model');
     }
 
+    public function hasApiKey(AutomationWorkspace $workspace): bool
+    {
+        return filled($this->apiKey($workspace));
+    }
+
+    private function apiKey(AutomationWorkspace $workspace): ?string
+    {
+        return $workspace->integration_settings['knowledge_openai_key']
+            ?? ($workspace->company_id === null ? config('automation.knowledge_openai_key') : null);
+    }
+
     public function embed(array $texts, AutomationWorkspace $workspace): array
     {
-        $key = $workspace->integration_settings['knowledge_openai_key']
-            ?? ($workspace->company_id === null ? config('automation.knowledge_openai_key') : null);
+        $key = $this->apiKey($workspace);
         if (blank($key)) {
             throw new RuntimeException('The workspace has no OpenAI API key configured.');
         }

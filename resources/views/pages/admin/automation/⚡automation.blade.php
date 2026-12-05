@@ -2,6 +2,7 @@
 
 use App\Models\AutomationConversation;
 use App\Models\AutomationWorkspace;
+use App\Services\Knowledge\KnowledgeEmbeddings;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -77,8 +78,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 
     private function syncIndexingResults(AutomationWorkspace $workspace, bool $notify): void
     {
-        $sources = $workspace
-            ->sources()
+        $sources = $workspace->sources()
             ->where('enabled', true)
             ->where('indexing_driver', 'laravel')
             ->whereIn('status', ['indexed', 'failed'])
@@ -86,14 +86,19 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 
         $results = [];
         foreach ($sources as $source) {
-            $result = $source->revision . ':' . $source->status;
+            $result = $source->revision.':'.$source->status;
             $results[$source->id] = $result;
-            if (!$notify || ($this->indexingResults[$source->id] ?? null) === $result) {
+            if (! $notify || ($this->indexingResults[$source->id] ?? null) === $result) {
                 continue;
             }
 
             $success = $source->status === 'indexed';
-            $this->dispatch('toast', message: $success ? 'Indexing complete for ' . $source->title . '.' : 'Indexing failed for ' . $source->title . '. Check the Laravel log for details.', type: $success ? 'success' : 'error');
+            $this->dispatch('toast',
+                message: $success
+                    ? 'Indexing complete for '.$source->title.'.'
+                    : 'Indexing failed for '.$source->title.'. Check the Laravel log for details.',
+                type: $success ? 'success' : 'error',
+            );
         }
 
         $this->indexingResults = $results;
@@ -172,6 +177,12 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public function addSource(): void
     {
         $workspace = $this->workspace();
+        if (! app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
+            $this->dispatch('toast', message: 'Please add an OpenAI API key in Automation Credentials before uploading a file or adding a website.', type: 'error');
+
+            return;
+        }
+
         $this->validate(
             [
                 'title' => 'required|string|max:255',
@@ -250,19 +261,26 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 
     public function toggleSource(int $id): void
     {
-        $source = $this->workspace()->sources()->toBase()->where('id', $id);
-        DB::transaction(function () use ($source, $id): void {
+        $workspace = $this->workspace();
+        $source = $workspace->sources()->toBase()->where('id', $id);
+        DB::transaction(function () use ($workspace, $source, $id): void {
             $current = (clone $source)->lockForUpdate()->first();
             abort_unless($current, 404);
+            if (! $current->enabled && ! app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
+                $this->dispatch('toast', message: 'Please add an OpenAI API key in Automation Credentials before enabling this source.', type: 'error');
+
+                return;
+            }
+
             $revision = Str::uuid()->toString();
             $source->update([
-                'enabled' => !$current->enabled,
+                'enabled' => ! $current->enabled,
                 'status' => 'pending',
                 'revision' => $revision,
                 'indexing_driver' => 'laravel',
                 'updated_at' => now(),
             ]);
-            if (!$current->enabled) {
+            if (! $current->enabled) {
                 \App\Jobs\ProcessKnowledgeSource::dispatch($current->workspace_id, $id, $revision)->afterCommit();
             }
         });
@@ -271,14 +289,15 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public function reindexSource(int $id): void
     {
         $workspace = $this->workspace();
+        if (! app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
+            $this->dispatch('toast', message: 'Please add an OpenAI API key in Automation Credentials before re-indexing.', type: 'error');
+
+            return;
+        }
+
         $revision = Str::uuid()->toString();
-        $updated = $workspace
-            ->sources()
-            ->toBase()
-            ->where('id', $id)
-            ->where('enabled', true)
-            ->where('status', '!=', 'processing')
-            ->update([
+        $updated = $workspace->sources()->toBase()->where('id', $id)->where('enabled', true)
+            ->where('status', '!=', 'processing')->update([
                 'indexing_driver' => 'laravel',
                 'revision' => $revision,
                 'status' => 'pending',
@@ -354,6 +373,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
         return [
             'savedChannelIds' => $workspace->channels()->where('current_connection', true)->pluck('external_id', 'platform'),
             'sources' => $workspace->sources()->latest('id')->get(),
+            'hasOpenAiKey' => app(KnowledgeEmbeddings::class)->hasApiKey($workspace),
             'conversations' => $this->conversations()
                 ->latest('automation_conversations.updated_at')
                 ->limit(100)
@@ -606,11 +626,22 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                 <p id="automation-document-label" class="font-label-md text-on-surface">Upload a document</p>
                 <input type="file" wire:model="document" x-ref="documentInput" accept=".pdf,.docx" hidden>
                 <button type="button" aria-labelledby="automation-document-label automation-document-action"
-                    x-bind:disabled="uploading" x-on:click="$refs.documentInput.click()"
+                    x-bind:disabled="uploading"
+                    x-on:click="
+                        if (!@js($hasOpenAiKey)) {
+                            dropError = 'Please add an OpenAI API key in Automation Credentials before uploading a file.';
+                            return;
+                        }
+                        $refs.documentInput.click();
+                    "
                     x-on:dragover.prevent="dragging = !uploading" x-on:dragleave="dragging = false"
                     x-on:drop.prevent="
                         dragging = false;
                         if (uploading) return;
+                        if (!@js($hasOpenAiKey)) {
+                            dropError = 'Please add an OpenAI API key in Automation Credentials before uploading a file.';
+                            return;
+                        }
                         const files = $event.dataTransfer.files;
                         if (files.length !== 1) {
                             dropError = 'Drop one PDF or DOCX file at a time.';
@@ -694,9 +725,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                     <div class="flex items-center gap-2">
                                         @if ($source->enabled && $state !== 'processing')
                                             <button type="button" wire:click="reindexSource({{ $source->id }})"
-                                                wire:loading.attr="disabled"
-                                                wire:target="reindexSource({{ $source->id }})" title="Re-index"
-                                                aria-label="Re-index"
+                                                wire:loading.attr="disabled" wire:target="reindexSource({{ $source->id }})"
+                                                title="Re-index" aria-label="Re-index"
                                                 class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-primary hover:text-primary disabled:opacity-60">
                                                 <span class="material-symbols-outlined text-sm"
                                                     aria-hidden="true">refresh</span>
@@ -709,7 +739,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                             <span class="material-symbols-outlined text-sm"
                                                 aria-hidden="true">{{ $source->enabled ? 'pause_circle' : 'play_circle' }}</span>
                                         </button>
-                                        <button type="button" title="Delete" aria-label="Delete"
+                                        <button type="button"
+                                            title="Delete" aria-label="Delete"
                                             x-on:click="confirmAlert({
                                             title: 'Delete knowledge source?',
                                             message: 'This permanently removes the source and any file uploaded with it.',
