@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\UserRole;
+use App\Models\AutomationWorkspace;
 use App\Models\SupportTicket;
 use App\Models\WorkspaceProject;
 use Illuminate\Support\Facades\Broadcast;
@@ -101,4 +102,11 @@ Broadcast::channel('project.{projectId}.messages', function ($user, $projectId) 
 
 Broadcast::channel('admin.product-purchases', function ($user) {
     return $user && in_array($user->role, [UserRole::ADMIN, UserRole::ADMIN_MANAGER], true);
+});
+
+Broadcast::channel('automation.knowledge.{workspaceId}', function ($user, int $workspaceId): bool {
+    $role = $user->role;
+
+    return ($role->value ?? $role) === UserRole::ADMIN->value
+        && AutomationWorkspace::query()->whereKey($workspaceId)->where('key', 'techwave')->exists();
 });

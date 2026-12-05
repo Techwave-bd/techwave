@@ -2,6 +2,9 @@
 
 return [
     'knowledge_dimensions' => (int) env('KNOWLEDGE_EMBEDDING_DIMENSIONS', 768),
+    'knowledge_embedding_model' => env('KNOWLEDGE_EMBEDDING_MODEL', 'text-embedding-3-small'),
+    'knowledge_openai_key' => env('OPENAI_API_KEY'),
+    'knowledge_pdftotext' => env('KNOWLEDGE_PDFTOTEXT', 'pdftotext'),
     'api_token' => env('AUTOMATION_API_TOKEN'),
     'n8n_url' => env('AUTOMATION_N8N_URL'),
     'n8n_token' => env('AUTOMATION_N8N_TOKEN'),

@@ -251,41 +251,24 @@ Retrieved knowledge:
         </div>
 
         <div class="space-y-3 rounded border border-outline-variant bg-surface p-4 text-sm text-secondary">
-            <h3 id="knowledge-indexing" class="font-label-md text-on-surface">5. Set up document and website indexing
+            <h3 id="knowledge-indexing" class="font-label-md text-on-surface">5. Search knowledge indexed by Laravel
             </h3>
-            <ol class="list-decimal space-y-3 pl-5">
-                <li>In the Knowledge Indexing workflow, add a Schedule Trigger and the authenticated manifest request
-                    from step 4. After the manifest request, add a <strong>Split Out</strong> node and name it
-                    <strong>Split Sources</strong>. Set <strong>Field to Split Out</strong> to <code>sources</code>,
-                    <strong>Include</strong> to <strong>Selected Other Fields</strong> with <code>workspace_id</code>,
-                    and <strong>Destination Field Name</strong> to <code>source</code>.
-                </li>
-                <li>For items with a <code>source.download_url</code>, add an HTTP Request node. Use
-                    <strong>GET</strong>, the Laravel Bearer Auth credential, and <strong>File</strong> as the response
-                    format. Set the URL field to <strong>Expression</strong> and paste this. Laravel supplies the full
-                    download URL for each file.
-                </li>
-            </ol>
-            <x-admin.copy-field label="document download expression">
-                <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3"><code>@{{ $json.source.download_url }}</code></pre>
+            <p>Laravel queues files and websites when you save them in Knowledge Sources. Use Re-index to move
+                an existing source to Laravel indexing. Wait for the Indexed badge.</p>
+            <p>Before the reply prompt, add a POST request to <code>{{ route('automation.knowledge.search') }}</code>.
+                Use the Laravel bearer credential, send the workspace ID and customer question as JSON,
+                and map the returned <code>matches</code> array to <code>knowledge_context</code>.</p>
+            <x-admin.copy-field label="Knowledge search JSON expression">
+                <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3"><code>@{{ {
+    workspace_id: $('Webhook').first().json.body.workspace_id,
+    query: $('Webhook').first().json.body.audio_url ?
+        $('Voice Transcript').first().json.transcript :
+        $('Webhook').first().json.body.message
+} }}</code></pre>
             </x-admin.copy-field>
-            <p>For website items, fetch <code>source.url</code> on a separate branch restricted to public HTTP(S)
-                destinations. Keep the Laravel bearer token on requests to your Laravel site.</p>
-            <p>Extract the website or file text, split it into chunks, and insert those chunks into your vector store
-                with an embeddings model. Set the data loader to load only the extracted content. Keep the source label,
-                workspace ID, source ID, and revision as metadata outside the embedded text.</p>
-            <p>After indexing, add a Laravel-authenticated <strong>PATCH</strong> request to report status. Paste this
-                into its URL field in Expression mode. Laravel supplies this URL for each source.</p>
-            <x-admin.copy-field label="indexing status URL expression">
-                <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3"><code>@{{ $('Split Sources').item.json.source.indexing_url }}</code></pre>
-            </x-admin.copy-field>
-            <p>Send JSON with <code>revision</code> from <code>Split Sources → source.revision</code> and
-                <code>status</code> set to <code>indexed</code> after success or <code>failed</code> after an indexing
-                error.
+            <p>If a legacy indexing workflow still runs, have it process only sources whose
+                <code>indexing_driver</code> is <code>external</code>.
             </p>
-            <p>In the Replies workflow, search the vector store with the customer's question before generating the
-                reply. Use the same embeddings model and filter to the workspace and currently indexed source revisions
-                from the manifest.</p>
         </div>
 
         <div class="space-y-2">

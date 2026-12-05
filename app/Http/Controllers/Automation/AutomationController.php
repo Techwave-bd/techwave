@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Automation;
 
 use App\Http\Controllers\Controller;
 use App\Jobs\ProcessAutomationMessage;
+use App\Services\Knowledge\KnowledgeEmbeddings;
 use App\Models\AutomationWorkspace;
 use App\Models\Product;
 use App\Models\Service;
@@ -20,8 +21,10 @@ class AutomationController extends Controller
 
         $mode = $request->query('hub_mode') ?? $request->query('hub.mode');
         $provided = $request->query('hub_verify_token') ?? $request->query('hub.verify_token');
-        if (! is_string($token) || $token === '' || $mode !== 'subscribe'
-            || ! is_string($provided) || ! hash_equals($token, $provided)) {
+        if (
+            ! is_string($token) || $token === '' || $mode !== 'subscribe'
+            || ! is_string($provided) || ! hash_equals($token, $provided)
+        ) {
             return response('Forbidden', 403)->header('Content-Type', 'text/plain');
         }
 
@@ -32,8 +35,10 @@ class AutomationController extends Controller
     {
         $secret = $this->integration()['meta_app_secret'] ?? null;
         abort_unless(is_string($secret) && $secret !== ''
-            && hash_equals('sha256='.hash_hmac('sha256', $request->getContent(), $secret),
-                (string) $request->header('X-Hub-Signature-256')), 403);
+            && hash_equals(
+                'sha256=' . hash_hmac('sha256', $request->getContent(), $secret),
+                (string) $request->header('X-Hub-Signature-256')
+            ), 403);
 
         foreach ($request->input('entry', []) as $entry) {
             if ($request->input('object') === 'page') {
@@ -45,8 +50,14 @@ class AutomationController extends Controller
                         $message = $event['message'] ?? [];
                         $audio = collect($message['attachments'] ?? [])->firstWhere('type', 'audio');
                         $url = $audio['payload']['url'] ?? null;
-                        $this->storeMessage('messenger', $entry['id'] ?? '', $event['sender']['id'] ?? '', $message['mid'] ?? '', $message['text'] ?? '',
-                            is_string($url) && $this->isMetaMediaUrl($url) ? $url : null);
+                        $this->storeMessage(
+                            'messenger',
+                            $entry['id'] ?? '',
+                            $event['sender']['id'] ?? '',
+                            $message['mid'] ?? '',
+                            $message['text'] ?? '',
+                            is_string($url) && $this->isMetaMediaUrl($url) ? $url : null
+                        );
                     }
                 }
             } elseif ($request->input('object') === 'whatsapp_business_account') {
@@ -57,8 +68,14 @@ class AutomationController extends Controller
                     }
                     foreach ($value['messages'] ?? [] as $message) {
                         $mediaId = ($message['type'] ?? null) === 'audio' ? ($message['audio']['id'] ?? null) : null;
-                        $this->storeMessage('whatsapp', $value['metadata']['phone_number_id'] ?? '', $message['from'] ?? '', $message['id'] ?? '', $message['text']['body'] ?? '',
-                            is_string($mediaId) && ctype_digit($mediaId) ? $mediaId : null);
+                        $this->storeMessage(
+                            'whatsapp',
+                            $value['metadata']['phone_number_id'] ?? '',
+                            $message['from'] ?? '',
+                            $message['id'] ?? '',
+                            $message['text']['body'] ?? '',
+                            is_string($mediaId) && ctype_digit($mediaId) ? $mediaId : null
+                        );
                     }
                 }
             }
@@ -71,8 +88,8 @@ class AutomationController extends Controller
     {
         $workspace = $this->workspace($request);
         $sources = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-            ->where('enabled', true)->get(['id', 'title', 'url', 'filename', 'revision', 'status', 'updated_at'])
-            ->map(fn ($source) => (array) $source + [
+            ->where('enabled', true)->get(['id', 'title', 'url', 'filename', 'revision', 'status', 'indexing_driver', 'updated_at'])
+            ->map(fn($source) => (array) $source + [
                 'download_url' => $source->filename ? route('automation.download', $source->id) : null,
                 'indexing_url' => route('automation.indexing', $source->id),
             ]);
@@ -83,9 +100,9 @@ class AutomationController extends Controller
             'fallback' => $workspace->fallback,
             'sources' => $sources,
             'services' => Service::query()->where('is_active', true)->get(['id', 'slug', 'card_title', 'short_description'])
-                ->each(fn ($service) => $service->url = route('client.services.details', $service->slug)),
+                ->each(fn($service) => $service->url = route('client.services.details', $service->slug)),
             'products' => Product::query()->where('is_published', true)->get(['id', 'slug', 'name'])
-                ->each(fn ($product) => $product->url = route('client.products.show', $product->slug)),
+                ->each(fn($product) => $product->url = route('client.products.show', $product->slug)),
         ])->header('Cache-Control', 'private, no-store');
     }
 
@@ -119,7 +136,7 @@ class AutomationController extends Controller
             if ($voice->platform === 'whatsapp') {
                 $client->withToken(decrypt($voice->access_token));
                 $version = AutomationWorkspace::integration($workspace)['meta_version'];
-                $metadata = $client->get('https://graph.facebook.com/'.$version.'/'.$url, [
+                $metadata = $client->get('https://graph.facebook.com/' . $version . '/' . $url, [
                     'phone_number_id' => $voice->external_id,
                 ]);
                 $url = $metadata->successful() ? $metadata->json('url') : null;
@@ -163,7 +180,7 @@ class AutomationController extends Controller
 
         return response($audio, 200, [
             'Content-Type' => $type,
-            'Content-Disposition' => 'attachment; filename="voice.'.$extension.'"',
+            'Content-Disposition' => 'attachment; filename="voice.' . $extension . '"',
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
@@ -185,7 +202,8 @@ class AutomationController extends Controller
         $workspace = $this->workspace($request);
         $data = $request->validate(['revision' => 'required|uuid', 'status' => 'required|in:processing,indexed,failed']);
         $sourceQuery = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-            ->where('enabled', true)->where('revision', $data['revision'])->where('id', $source);
+            ->where('enabled', true)->where('indexing_driver', 'external')
+            ->where('revision', $data['revision'])->where('id', $source);
         abort_unless($sourceQuery->exists(), 409);
         $sourceQuery->update(['status' => $data['status']]);
 
@@ -211,6 +229,7 @@ class AutomationController extends Controller
                 ->where('enabled', true)->where('id', $data['source_id']);
             $current = (clone $source)->lockForUpdate()->first();
             abort_unless($current, 404);
+            abort_unless($current->indexing_driver === 'external', 409, 'This source is indexed by Laravel.');
             abort_unless(strtolower($current->revision) === strtolower($data['source_revision']), 409, 'Source revision has changed.');
 
             $knowledge = DB::connection('knowledge');
@@ -219,7 +238,7 @@ class AutomationController extends Controller
                     ->where('source_id', $current->id)->delete();
 
                 $knowledge->table('knowledge.chunks')->insert(array_map(
-                    fn (array $chunk) => [
+                    fn(array $chunk) => [
                         'workspace_id' => $workspace->id,
                         'source_id' => $current->id,
                         'source_revision' => $current->revision,
@@ -243,32 +262,50 @@ class AutomationController extends Controller
         $workspace = $this->knowledgeWorkspace($request);
         $data = $request->validate([
             'query' => 'required|string|max:4000',
-            'embedding' => $this->embeddingRules(),
+            'embedding' => ['sometimes', ...$this->embeddingRules()],
             'source_id' => 'sometimes|integer|min:1',
             'source_revision' => 'sometimes|uuid',
             'limit' => 'sometimes|integer|min:1|max:30',
         ]);
 
-        $matches = DB::transaction(function () use ($workspace, $data) {
+        $local = ! isset($data['embedding']);
+        $embeddings = app(KnowledgeEmbeddings::class);
+        if ($local) {
+            try {
+                $data['embedding'] = $embeddings->embed([$data['query']], $workspace)[0];
+            } catch (\RuntimeException $exception) {
+                report($exception);
+                abort(503, 'Knowledge embedding is temporarily unavailable.');
+            }
+        }
+
+        $matches = DB::transaction(function () use ($workspace, $data, $local, $embeddings) {
+            $revisionColumn = $local ? 'indexed_revision' : 'revision';
             $sources = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-                ->where('enabled', true)->where('status', 'indexed');
+                ->where('enabled', true)->where('indexing_driver', $local ? 'laravel' : 'external');
+            if ($local) {
+                $sources->whereNotNull($revisionColumn);
+            } else {
+                $sources->where('status', 'indexed');
+            }
             if (isset($data['source_id'])) {
                 $sources->where('id', $data['source_id']);
             }
             if (isset($data['source_revision'])) {
-                $sources->where('revision', strtolower($data['source_revision']));
+                $sources->where($revisionColumn, strtolower($data['source_revision']));
             }
-            $current = $sources->sharedLock()->get(['id', 'revision']);
+            $current = $sources->sharedLock()->get(['id', $revisionColumn . ' as revision']);
             if ($current->isEmpty()) {
                 return [];
             }
 
             return DB::connection('knowledge')->table('knowledge.chunks')
                 ->where('workspace_id', $workspace->id)
+                ->when($local, fn($query) => $query->whereRaw("metadata->>'embedding_model' = ?", [$embeddings->model()]))
                 ->whereRaw('vector_dims(embedding) = ?', [count($data['embedding'])])
                 ->where(function ($query) use ($current): void {
                     foreach ($current as $source) {
-                        $query->orWhere(fn ($pair) => $pair
+                        $query->orWhere(fn($pair) => $pair
                             ->where('source_id', $source->id)->where('source_revision', $source->revision));
                     }
                 })
@@ -298,7 +335,11 @@ class AutomationController extends Controller
     private function embeddingRules(): array
     {
         return [
-            'bail', 'required', 'array', 'list', 'size:'.config('automation.knowledge_dimensions'),
+            'bail',
+            'required',
+            'array',
+            'list',
+            'size:' . config('automation.knowledge_dimensions'),
             function (string $attribute, array $values, \Closure $fail): void {
                 $hasSignal = false;
                 foreach ($values as $value) {
@@ -377,7 +418,10 @@ class AutomationController extends Controller
         DB::transaction(function () use ($channel, $sender, $externalId, $body, $voiceReference): void {
             $now = now();
             DB::table('automation_conversations')->insertOrIgnore([
-                'channel_id' => $channel->id, 'sender_id' => $sender, 'created_at' => $now, 'updated_at' => $now,
+                'channel_id' => $channel->id,
+                'sender_id' => $sender,
+                'created_at' => $now,
+                'updated_at' => $now,
             ]);
             $conversation = DB::table('automation_conversations')->where('channel_id', $channel->id)
                 ->where('sender_id', $sender)->lockForUpdate()->first();
@@ -387,9 +431,14 @@ class AutomationController extends Controller
             }
 
             $id = $messages->insertGetId([
-                'conversation_id' => $conversation->id, 'external_id' => $externalId, 'direction' => 'incoming',
+                'conversation_id' => $conversation->id,
+                'external_id' => $externalId,
+                'direction' => 'incoming',
                 'voice_reference' => $voiceReference === null ? null : encrypt($voiceReference),
-                'body' => $body, 'status' => 'received', 'created_at' => $now, 'updated_at' => $now,
+                'body' => $body,
+                'status' => 'received',
+                'created_at' => $now,
+                'updated_at' => $now,
             ]);
             DB::table('automation_conversations')->where('id', $conversation->id)->update(['updated_at' => $now]);
             if ($channel->enabled && ! $conversation->paused && filled($body)) {

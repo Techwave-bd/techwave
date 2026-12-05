@@ -106,7 +106,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
             ],
             [
                 'method' => 'POST',
-                'title' => 'Ingest knowledge chunks',
+                'title' => 'Ingest externally indexed knowledge chunks',
                 'url' => route('automation.knowledge.ingest'),
                 'auth' => 'Authorization: Bearer YOUR_LARAVEL_API_TOKEN',
                 'request' => [
@@ -154,9 +154,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
                     ],
                 ],
                 'note' =>
-                    'Embed the query in n8n using the same model and dimensions as ingestion. The example vector is abbreviated. Source ID and revision filters are optional. Use the matches array as knowledge_context in the reply prompt.',
+                    'Omit embedding to let Laravel embed the query and search Laravel-indexed sources. Supply a full embedding to search externally indexed sources. Source ID and revision filters are optional. Use matches as knowledge_context.',
                 'status' =>
-                    '200 returns cosine similarity results for enabled, indexed, current sources in this workspace. No matches returns an empty array. 401 means invalid credentials, 403 means a workspace mismatch, and 422 means invalid input.',
+                    '200 returns cosine similarity results for enabled sources in this workspace at their searchable revision. No matches returns an empty array. 401 means invalid credentials, 403 means a workspace mismatch, and 422 means invalid input.',
             ],
             [
                 'method' => 'PATCH',

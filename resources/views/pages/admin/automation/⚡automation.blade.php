@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -21,6 +23,12 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public $document;
     public ?int $thread = null;
 
+    #[Locked]
+    public array $indexingResults = [];
+
+    #[Locked]
+    public int $knowledgeWorkspaceId;
+
     private function workspace(): AutomationWorkspace
     {
         $role = auth()->user()?->role;
@@ -32,8 +40,10 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public function mount(): void
     {
         $workspace = $this->workspace();
+        $this->knowledgeWorkspaceId = $workspace->id;
         $this->instructions = $workspace->instructions ?? '';
         $this->fallback = $workspace->fallback ?? '';
+        $this->syncIndexingResults($workspace, false);
 
         foreach (['messenger', 'whatsapp'] as $platform) {
             $channel = $workspace->channels()->where('platform', $platform)->where('current_connection', true)->first();
@@ -57,6 +67,40 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
             ->value('access_token');
 
         return $token === null ? null : decrypt($token);
+    }
+
+    #[On('echo-private:automation.knowledge.{knowledgeWorkspaceId},.knowledge.indexing-finished')]
+    public function checkIndexingResults(): void
+    {
+        $this->syncIndexingResults($this->workspace(), true);
+    }
+
+    private function syncIndexingResults(AutomationWorkspace $workspace, bool $notify): void
+    {
+        $sources = $workspace->sources()
+            ->where('enabled', true)
+            ->where('indexing_driver', 'laravel')
+            ->whereIn('status', ['indexed', 'failed'])
+            ->get(['id', 'title', 'revision', 'status']);
+
+        $results = [];
+        foreach ($sources as $source) {
+            $result = $source->revision.':'.$source->status;
+            $results[$source->id] = $result;
+            if (! $notify || ($this->indexingResults[$source->id] ?? null) === $result) {
+                continue;
+            }
+
+            $success = $source->status === 'indexed';
+            $this->dispatch('toast',
+                message: $success
+                    ? 'Indexing complete for '.$source->title.'.'
+                    : 'Indexing failed for '.$source->title.'. Check the Laravel log for details.',
+                type: $success ? 'success' : 'error',
+            );
+        }
+
+        $this->indexingResults = $results;
     }
 
     public function saveChannel(string $platform): void
@@ -163,6 +207,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
         $source = [
             'workspace_id' => $workspace->id,
             'title' => $this->title,
+            'indexing_driver' => 'laravel',
             'created_at' => $now,
             'updated_at' => $now,
         ];
@@ -185,12 +230,22 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
         }
 
         try {
-            DB::table('automation_sources')->insert($sources);
+            $jobs = DB::transaction(function () use ($sources, $workspace): array {
+                return array_map(function (array $source) use ($workspace) {
+                    $id = DB::table('automation_sources')->insertGetId($source);
+
+                    return new \App\Jobs\ProcessKnowledgeSource($workspace->id, $id, $source['revision']);
+                }, $sources);
+            });
         } catch (\Throwable $exception) {
             if ($path) {
                 Storage::disk('automation_private')->delete($path);
             }
             throw $exception;
+        }
+
+        foreach ($jobs as $job) {
+            dispatch($job)->afterCommit();
         }
 
         $this->reset('title', 'url', 'document');
@@ -200,14 +255,37 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public function toggleSource(int $id): void
     {
         $source = $this->workspace()->sources()->toBase()->where('id', $id);
-        $current = $source->first();
-        abort_unless($current, 404);
-        $source->update([
-            'enabled' => !$current->enabled,
-            'status' => 'pending',
-            'revision' => Str::uuid()->toString(),
-            'updated_at' => now(),
-        ]);
+        DB::transaction(function () use ($source, $id): void {
+            $current = (clone $source)->lockForUpdate()->first();
+            abort_unless($current, 404);
+            $revision = Str::uuid()->toString();
+            $source->update([
+                'enabled' => ! $current->enabled,
+                'status' => 'pending',
+                'revision' => $revision,
+                'indexing_driver' => 'laravel',
+                'updated_at' => now(),
+            ]);
+            if (! $current->enabled) {
+                \App\Jobs\ProcessKnowledgeSource::dispatch($current->workspace_id, $id, $revision)->afterCommit();
+            }
+        });
+    }
+
+    public function reindexSource(int $id): void
+    {
+        $workspace = $this->workspace();
+        $revision = Str::uuid()->toString();
+        $updated = $workspace->sources()->toBase()->where('id', $id)->where('enabled', true)
+            ->where('status', '!=', 'processing')->update([
+                'indexing_driver' => 'laravel',
+                'revision' => $revision,
+                'status' => 'pending',
+                'updated_at' => now(),
+            ]);
+        if ($updated) {
+            \App\Jobs\ProcessKnowledgeSource::dispatch($workspace->id, $id, $revision)->afterCommit();
+        }
     }
 
     public function deleteSource(int $id): void
@@ -285,7 +363,19 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 };
 ?>
 
-<div class="mx-auto w-full space-y-6 lg:-mt-5" x-data="{ section: 'channels' }">
+<div class="mx-auto w-full space-y-6 lg:-mt-5" x-data="{
+    section: 'channels',
+    init() {
+        const tab = new URLSearchParams(window.location.search).get('tab');
+        if (['channels', 'knowledge', 'conversations'].includes(tab)) this.section = tab;
+    },
+    selectSection(section) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', section);
+        window.history.replaceState(window.history.state, '', url);
+        this.section = section;
+    }
+}">
     <div>
         <h1 class="text-h1 font-h1 text-on-surface">Automation</h1>
         <p class="mt-1 text-body-md font-body-md text-secondary">Manage your messaging channels, knowledge sources, and
@@ -309,7 +399,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
         'conversations' => ['label' => 'Conversations', 'icon' => 'forum'],
     ] as $section => $tab)
                 <button type="button" aria-controls="automation-{{ $section }}"
-                    x-on:click="section = '{{ $section }}'"
+                    x-on:click="selectSection('{{ $section }}')"
                     x-bind:aria-current="section === '{{ $section }}' ? 'true' : null"
                     x-bind:class="section === '{{ $section }}' ? 'bg-primary text-white shadow-sm' :
                         'text-slate-600 hover:bg-slate-50 hover:text-primary'"
@@ -601,13 +691,24 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                         @endif
                                     </span>
                                     <div class="flex items-center gap-2">
+                                        @if ($source->enabled && $state !== 'processing')
+                                            <button type="button" wire:click="reindexSource({{ $source->id }})"
+                                                wire:loading.attr="disabled" wire:target="reindexSource({{ $source->id }})"
+                                                title="Re-index" aria-label="Re-index"
+                                                class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-primary hover:text-primary disabled:opacity-60">
+                                                <span class="material-symbols-outlined text-sm"
+                                                    aria-hidden="true">refresh</span>
+                                            </button>
+                                        @endif
                                         <button type="button" wire:click="toggleSource({{ $source->id }})"
+                                            title="{{ $source->enabled ? 'Disable' : 'Enable' }}"
+                                            aria-label="{{ $source->enabled ? 'Disable' : 'Enable' }}"
                                             class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-primary hover:text-primary">
                                             <span class="material-symbols-outlined text-sm"
                                                 aria-hidden="true">{{ $source->enabled ? 'pause_circle' : 'play_circle' }}</span>
-                                            {{ $source->enabled ? 'Disable' : 'Enable' }}
                                         </button>
                                         <button type="button"
+                                            title="Delete" aria-label="Delete"
                                             x-on:click="confirmAlert({
                                             title: 'Delete knowledge source?',
                                             message: 'This permanently removes the source and any file uploaded with it.',
@@ -618,7 +719,6 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                             class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-50 disabled:opacity-60">
                                             <span class="material-symbols-outlined text-sm"
                                                 aria-hidden="true">delete</span>
-                                            Delete
                                         </button>
                                     </div>
                                 </div>
