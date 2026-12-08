@@ -348,6 +348,12 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
         $this->dispatch('automation-thread-opened');
     }
 
+    #[On('echo-private:automation.conversations.{knowledgeWorkspaceId},.conversation.changed')]
+    public function refreshInbox(): void
+    {
+        $this->workspace();
+    }
+
     public function togglePause(int $id): void
     {
         $current = $this->conversations()
@@ -367,18 +373,24 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public function with(): array
     {
         $workspace = $this->workspace();
-        $selected = $this->conversations()
+        $conversationQuery = $this->conversations();
+        $selected = (clone $conversationQuery)
             ->where('automation_conversations.id', $this->thread)
-            ->first(['automation_conversations.id']);
+            ->first(['automation_conversations.*', 'automation_channels.platform']);
         return [
             'savedChannelIds' => $workspace->channels()->where('current_connection', true)->pluck('external_id', 'platform'),
             'sources' => $workspace->sources()->latest('id')->get(),
             'hasOpenAiKey' => app(KnowledgeEmbeddings::class)->hasApiKey($workspace),
-            'conversations' => $this->conversations()
-                ->latest('automation_conversations.updated_at')
-                ->limit(100)
-                ->get(['automation_conversations.*', 'automation_channels.platform']),
+            'conversationsByPlatform' => collect(['messenger', 'whatsapp'])->mapWithKeys(
+                fn ($platform) => [$platform => (clone $conversationQuery)
+                    ->where('automation_channels.platform', $platform)
+                    ->with('latestMessage')
+                    ->latest('automation_conversations.updated_at')
+                    ->limit(100)
+                    ->get(['automation_conversations.*', 'automation_channels.platform'])],
+            ),
             'messages' => $selected ? $selected->messages()->orderBy('id')->get() : collect(),
+            'currentConversation' => $selected,
         ];
     }
 };
@@ -442,23 +454,18 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                 <p class="mt-1 text-body-sm font-body-sm text-secondary">Connect each channel to its Meta account and
                     choose whether automated replies are enabled.</p>
             </div>
-            <div class="space-y-2">
-                <label for="automation-meta-webhook" class="{{ $labelClass }}">Meta webhook URL</label>
-                <x-admin.copy-field label="Meta webhook URL">
-                    <input id="automation-meta-webhook" readonly value="{{ route('automation.webhook') }}"
-                        class="{{ $fieldClass }}">
-                </x-admin.copy-field>
-            </div>
             <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
                 @foreach (['messenger' => 'Facebook Messenger', 'whatsapp' => 'WhatsApp Business'] as $platform => $name)
                     @php($hasSavedToken = $savedChannelIds->get($platform) === $channels[$platform]['id'])
                     <form wire:submit="saveChannel('{{ $platform }}')"
+                        x-data="{ visible: false, savedToken: '', loadingToken: false }"
                         class="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
                         <h3 class="text-h3 font-h2 text-on-surface">{{ $name }}</h3>
                         <div class="space-y-2">
                             <label for="channel-id-{{ $platform }}"
                                 class="{{ $labelClass }}">{{ $platform === 'messenger' ? 'Page ID' : 'Phone number ID' }}</label>
-                            <input id="channel-id-{{ $platform }}" wire:model="channels.{{ $platform }}.id"
+                            <input id="channel-id-{{ $platform }}" x-ref="channelId" wire:model="channels.{{ $platform }}.id"
+                                x-on:input="savedToken = ''; visible = false"
                                 inputmode="numeric" required
                                 placeholder="{{ $platform === 'messenger' ? 'Enter your Facebook Page ID' : 'Enter your WhatsApp phone number ID' }}"
                                 class="{{ $fieldClass }}">
@@ -466,7 +473,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                 <p class="text-sm text-red-500">{{ $message }}</p>
                             @enderror
                         </div>
-                        <div class="space-y-2" x-data="{ visible: false, savedToken: '', loadingToken: false }"
+                        <div class="space-y-2"
                             x-on:automation-channel-saved.window="
                                 if ($event.detail.platform === '{{ $platform }}') {
                                     visible = false;
@@ -476,12 +483,13 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                             <label for="channel-token-{{ $platform }}" class="{{ $labelClass }}">Access
                                 token</label>
                             <div class="relative">
-                                <input id="channel-token-{{ $platform }}" x-ref="token" x-show="!savedToken"
+                                <input id="channel-token-{{ $platform }}" x-ref="token" x-show="!(visible && savedToken && !$refs.token.value)"
                                     type="password" x-bind:type="visible ? 'text' : 'password'"
                                     wire:model="channels.{{ $platform }}.token" autocomplete="new-password"
                                     placeholder="{{ $hasSavedToken ? '••••••••••••••••' : 'Paste a new Meta access token' }}"
                                     class="{{ $fieldClass }} pr-12">
-                                <input x-cloak x-show="savedToken" x-bind:value="savedToken" readonly
+                                <input x-cloak x-show="visible && savedToken && !$refs.token.value"
+                                    x-bind:value="visible && !$refs.token.value ? savedToken : ''" readonly
                                     aria-label="Saved {{ $name }} access token"
                                     class="{{ $fieldClass }} pr-12">
                                 <button type="button" x-bind:disabled="loadingToken"
@@ -493,15 +501,20 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                     x-on:click="
                                         if (visible) {
                                             visible = false;
-                                            savedToken = '';
                                             return;
                                         }
+                                        if ($refs.token.value || savedToken || !{{ $hasSavedToken ? 'true' : 'false' }}) {
+                                            visible = true;
+                                            return;
+                                        }
+                                        const channelId = $refs.channelId.value;
                                         loadingToken = true;
                                         try {
-                                            if (!$refs.token.value && {{ $hasSavedToken ? 'true' : 'false' }}) {
-                                                savedToken = await $wire.revealChannelToken('{{ $platform }}') || '';
+                                            const token = await $wire.revealChannelToken('{{ $platform }}');
+                                            if ($refs.channelId.value === channelId) {
+                                                savedToken = token || '';
+                                                visible = true;
                                             }
-                                            visible = true;
                                         } finally {
                                             loadingToken = false;
                                         }
@@ -773,6 +786,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 
     <section id="automation-conversations" x-cloak x-show="section === 'conversations'" class="space-y-6"
         x-data="{
+            inboxPlatform: 'messenger',
             scrollToBottom() {
                 this.$nextTick(() => requestAnimationFrame(() => {
                     const chatBox = this.$refs.chatBox;
@@ -790,36 +804,45 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                 replies for a conversation.</p>
         </div>
 
-        @php($currentConversation = $conversations->firstWhere('id', $thread))
         <div
             class="grid h-[calc(100dvh-22rem)] min-h-128 max-h-208 grid-rows-[minmax(12rem,14rem)_minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:grid-rows-1">
             <div class="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 <div class="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                     <h3 class="font-label-md text-on-surface">Inbox</h3>
-                    <span
-                        class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">{{ count($conversations) }}</span>
+                    @foreach ($conversationsByPlatform as $platform => $conversations)
+                        <span x-show="inboxPlatform === '{{ $platform }}'"
+                            class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">{{ $conversations->count() }}</span>
+                    @endforeach
                 </div>
-                <div class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
+                <nav aria-label="Inbox channels" class="grid grid-cols-2 gap-1 border-b border-slate-100 p-2">
+                    @foreach (['messenger' => 'Messenger', 'whatsapp' => 'WhatsApp'] as $platform => $label)
+                        <button type="button" x-on:click="inboxPlatform = '{{ $platform }}'"
+                            x-bind:aria-pressed="inboxPlatform === '{{ $platform }}' ? 'true' : 'false'"
+                            x-bind:class="inboxPlatform === '{{ $platform }}' ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:bg-slate-50'"
+                            class="cursor-pointer rounded-md px-2 py-2 text-sm font-semibold transition">{{ $label }}</button>
+                    @endforeach
+                </nav>
+                @foreach ($conversationsByPlatform as $platform => $conversations)
+                <div wire:key="inbox-list-{{ $platform }}" x-show="inboxPlatform === '{{ $platform }}'"
+                    class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
                     @forelse ($conversations as $conversation)
-                        <button type="button" wire:click="openThread({{ $conversation->id }})"
+                        <button type="button" wire:key="inbox-conversation-{{ $conversation->id }}" wire:click="openThread({{ $conversation->id }})"
                             @if ($thread === $conversation->id) aria-current="true" @endif
                             class="flex w-full cursor-pointer items-start gap-3 border-l-2 px-4 py-3 text-left transition {{ $thread === $conversation->id ? 'border-blue-600 bg-blue-50/70' : 'border-transparent hover:bg-slate-50' }}">
-                            <span
-                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">
-                                {{ strtoupper(substr((string) ($conversation->platform ?? 'chat'), 0, 1)) }}
-                            </span>
+                            <x-automation.contact-avatar :conversation="$conversation" />
                             <span class="min-w-0 flex-1">
                                 <span class="flex items-baseline justify-between gap-2">
                                     <span
-                                        class="truncate text-sm font-semibold text-slate-900">{{ ucfirst($conversation->platform ?? 'chat') }}</span>
+                                        class="truncate text-sm font-semibold text-slate-900">{{ $conversation->display_name ?: $conversation->sender_id }}</span>
                                     <span class="shrink-0 text-[10px] text-slate-400">
                                         @if ($conversation->updated_at)
                                             {{ \Illuminate\Support\Carbon::parse($conversation->updated_at)->diffForHumans() }}
                                         @endif
                                     </span>
                                 </span>
-                                <span
-                                    class="mt-0.5 block truncate text-xs text-slate-500">{{ $conversation->sender_id }}</span>
+                                <span class="mt-0.5 block truncate text-xs text-slate-500">
+                                    {{ $conversation->latestMessage?->direction === 'outgoing' ? 'Bot: ' : '' }}{{ $conversation->latestMessage?->body ?: 'No text preview' }}
+                                </span>
                             </span>
                             @if ($conversation->paused)
                                 <span
@@ -827,22 +850,21 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                             @endif
                         </button>
                     @empty
-                        <li class="px-4 py-10 text-center text-sm text-slate-500">No conversations yet.</li>
+                        <p class="px-4 py-10 text-center text-sm text-slate-500">No conversations on this channel yet.</p>
                     @endforelse
                 </div>
+                @endforeach
             </div>
 
             <div class="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 @if ($currentConversation)
+                    <div x-show="inboxPlatform === '{{ $currentConversation->platform }}'" class="flex min-h-0 flex-1 flex-col">
                     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                         <div class="flex min-w-0 items-center gap-3">
-                            <span
-                                class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 text-sm font-bold text-blue-700">
-                                {{ strtoupper(substr((string) ($currentConversation->platform ?? 'chat'), 0, 1)) }}
-                            </span>
+                            <x-automation.contact-avatar :conversation="$currentConversation" size="size-10" />
                             <div class="min-w-0">
                                 <p class="truncate text-sm font-semibold text-slate-900">
-                                    {{ ucfirst($currentConversation->platform ?? 'chat') }}</p>
+                                    {{ $currentConversation->display_name ?: $currentConversation->sender_id }}</p>
                                 <p class="truncate text-xs text-slate-500">{{ $currentConversation->sender_id }}</p>
                             </div>
                             @if ($currentConversation->paused)
@@ -866,15 +888,12 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                             <li wire:key="message-{{ $message->id }}"
                                 class="flex items-end gap-2 {{ $outgoing ? 'justify-end' : 'justify-start' }}">
                                 @unless ($outgoing)
-                                    <span
-                                        class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-600">
-                                        {{ strtoupper(substr((string) ($currentConversation->platform ?? 'chat'), 0, 1)) }}
-                                    </span>
+                                    <x-automation.contact-avatar :conversation="$currentConversation" size="size-7" />
                                 @endunless
                                 <div class="max-w-[78%] sm:max-w-md">
                                     <div
                                         class="mb-1 flex items-center gap-1.5 text-[10px] text-slate-400 {{ $outgoing ? 'justify-end' : '' }}">
-                                        <span>{{ $outgoing ? 'Bot' : ucfirst($currentConversation->platform ?? 'Customer') }}</span>
+                                        <span>{{ $outgoing ? 'Bot' : ($currentConversation->display_name ?: 'Customer') }}</span>
                                         <span aria-hidden="true">·</span>
                                         <span>
                                             @if ($message->created_at)
@@ -886,9 +905,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                         class="rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm {{ $outgoing ? 'rounded-br-sm bg-blue-600 text-white' : 'rounded-bl-sm border border-slate-200 bg-white text-slate-700' }}">
                                         <p class="whitespace-pre-wrap break-words">{!! nl2br(e($message->body)) !!}</p>
                                     </div>
-                                    @if ($outgoing && $message->status)
+                                    @if (($outgoing && $message->status) || in_array($message->status, ['processing_failed', 'no_reply'], true))
                                         <p
-                                            class="mt-1 text-right text-[10px] {{ in_array($message->status, ['failed', 'processing_failed'], true) ? 'text-rose-500' : 'text-slate-400' }}">
+                                            class="mt-1 text-right text-[10px] {{ in_array($message->status, ['failed', 'processing_failed', 'no_reply'], true) ? 'text-rose-500' : 'text-slate-400' }}">
                                             {{ ucfirst(str_replace('_', ' ', $message->status)) }}
                                         </p>
                                     @endif
@@ -899,15 +918,16 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                             </li>
                         @endforelse
                     </ol>
-                @else
-                    <div class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+                    </div>
+                @endif
+                    <div @if ($currentConversation) x-show="inboxPlatform !== '{{ $currentConversation->platform }}'" @endif
+                        class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
                         <span class="material-symbols-outlined text-4xl text-slate-300"
                             aria-hidden="true">forum</span>
                         <p class="text-sm font-semibold text-slate-700">Select a conversation</p>
                         <p class="max-w-xs text-xs text-slate-500">Choose a chat from the inbox to read its messages
                             and control the bot.</p>
                     </div>
-                @endif
             </div>
         </div>
     </section>

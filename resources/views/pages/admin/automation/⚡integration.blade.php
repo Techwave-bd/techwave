@@ -45,9 +45,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
             <p class="text-sm text-secondary">Open PowerShell on your computer or a terminal on any trusted machine with
                 PHP. Run the command three times and keep the three results separate. You can run all three commands on
                 your own computer.</p>
-            <x-admin.copy-field label="token generation command">
+            <x-automation.copy-field label="token generation command">
                 <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"</code></pre>
-            </x-admin.copy-field>
+            </x-automation.copy-field>
             <ol class="list-decimal space-y-2 pl-5 text-sm text-secondary">
                 <li><strong>First result:</strong> paste it into <strong>Laravel API bearer token</strong> in Laravel
                     Credentials. You will use the same value in the n8n HTTP Request node in step 4.</li>
@@ -69,12 +69,12 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                     and value below. Replace <code>YOUR_N8N_WEBHOOK_TOKEN</code> with the second token and keep the
                     space after <code>Bearer</code>.
                 </p>
-                <x-admin.copy-field label="Authorization header name">
+                <x-automation.copy-field label="Authorization header name">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>Authorization</code></pre>
-                </x-admin.copy-field>
-                <x-admin.copy-field label="Authorization header value template">
+                </x-automation.copy-field>
+                <x-automation.copy-field label="Authorization header value template">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>Bearer YOUR_N8N_WEBHOOK_TOKEN</code></pre>
-                </x-admin.copy-field>
+                </x-automation.copy-field>
                 <p class="text-sm text-secondary">Copy the node's <strong>Production URL</strong> into <strong>n8n
                         production webhook URL</strong> in Laravel Credentials. Use the HTTPS address of your n8n VPS.
                 </p>
@@ -87,9 +87,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                     set the prompt or message field to <strong>Expression</strong> and paste this to read the customer's
                     message even if the catalog request runs first. Recent messages are in <code>body.history</code>.
                 </p>
-                <x-admin.copy-field label="incoming message expression">
+                <x-automation.copy-field label="incoming message expression">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>@{{ $('Webhook').item.json.body.message }}</code></pre>
-                </x-admin.copy-field>
+                </x-automation.copy-field>
                 <p class="text-sm text-secondary">Set the Webhook node to respond using <strong>Respond to
                         Webhook</strong>. After your workflow generates a reply, return HTTP 200 with the reply in the
                     JSON below within 40 seconds. Publish or activate the workflow so its Production URL is available.
@@ -97,19 +97,19 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
                         target="_blank" rel="noopener noreferrer" class="font-semibold text-primary hover:underline">n8n
                         Webhook setup</a>
                 </p>
-                <x-admin.copy-field label="reply JSON">
+                <x-automation.copy-field label="reply JSON">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>{"reply":"Here is the service that matches your request."}</code></pre>
-                </x-admin.copy-field>
+                </x-automation.copy-field>
             </div>
 
             <div class="min-w-0 space-y-4 rounded-lg border border-slate-100 bg-surface p-4">
                 <h3 class="font-label-md text-on-surface">3. Connect Meta to Laravel</h3>
                 <div class="space-y-2">
                     <label for="meta-webhook" class="{{ $labelClass }}">Webhook URL</label>
-                    <x-admin.copy-field label="Webhook URL">
+                    <x-automation.copy-field label="Webhook URL">
                         <input id="meta-webhook" readonly value="{{ route('automation.webhook') }}"
                             x-on:focus="$event.target.select()" class="{{ $fieldClass }}">
-                    </x-admin.copy-field>
+                    </x-automation.copy-field>
                 </div>
                 <ol class="list-decimal space-y-2 pl-5 text-sm text-secondary">
                     <li>Open your app in the <a href="https://developers.facebook.com/apps/" target="_blank"
@@ -149,10 +149,10 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
             </p>
             <div class="space-y-2">
                 <label for="manifest-url" class="{{ $labelClass }}">GET · Knowledge sources and catalog</label>
-                <x-admin.copy-field label="GET · Knowledge sources and catalog">
+                <x-automation.copy-field label="GET · Knowledge sources and catalog">
                     <input id="manifest-url" readonly value="{{ route('automation.manifest') }}"
                         x-on:focus="$event.target.select()" class="{{ $fieldClass }}">
-                </x-admin.copy-field>
+                </x-automation.copy-field>
             </div>
         </div>
 
@@ -181,7 +181,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Integration')] class 
             </ol>
             <div class="space-y-2">
                 <p class="text-sm font-semibold text-on-surface">Basic LLM Chain prompt</p>
-                <x-admin.copy-field label="Techwave reply prompt">
+                <x-automation.copy-field label="Techwave reply prompt">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>You are Techwave's customer support assistant.
 Reply in the customer's language. Recommend a relevant service using its exact catalog URL.
 Ask one short follow-up when the request is unclear. Never invent prices or links.
@@ -200,15 +200,15 @@ Catalog:
 
 Retrieved knowledge:
 @{{ JSON.stringify($json.knowledge_context || []) }}</code></pre>
-                </x-admin.copy-field>
+                </x-automation.copy-field>
             </div>
             <div class="space-y-2">
                 <p class="text-sm font-semibold text-on-surface">Respond to Webhook expression</p>
-                <x-admin.copy-field label="reply response expression">
+                <x-automation.copy-field label="reply response expression">
                     <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3 text-sm"><code>@{{ {
     reply: $json.text
 } }}</code></pre>
-                </x-admin.copy-field>
+                </x-automation.copy-field>
             </div>
             <p class="text-sm text-secondary">Open the Webhook node, click <strong>Listen for test event</strong>, then
                 click <strong>Send test request</strong> in <a href="{{ route('admin.automation.credentials') }}"
@@ -258,14 +258,13 @@ Retrieved knowledge:
             <p>Before the reply prompt, add a POST request to <code>{{ route('automation.knowledge.search') }}</code>.
                 Use the Laravel bearer credential, send the workspace ID and customer question as JSON,
                 and map the returned <code>matches</code> array to <code>knowledge_context</code>.</p>
-            <x-admin.copy-field label="Knowledge search JSON expression">
+            <x-automation.copy-field label="Knowledge search JSON expression">
                 <pre class="overflow-x-auto rounded border border-outline-variant bg-white p-3"><code>@{{ {
     workspace_id: $('Webhook').first().json.body.workspace_id,
     query: $('Webhook').first().json.body.audio_url ?
-        $('Voice Transcript').first().json.transcript :
-        $('Webhook').first().json.body.message
+        $('Voice Transcript').first().json.transcript : $('Webhook').first().json.body.message
 } }}</code></pre>
-            </x-admin.copy-field>
+            </x-automation.copy-field>
             <p>If a legacy indexing workflow still runs, have it process only sources whose
                 <code>indexing_driver</code> is <code>external</code>.
             </p>

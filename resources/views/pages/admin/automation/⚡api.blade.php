@@ -192,10 +192,10 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
                     class="rounded bg-primary/10 px-2 py-1 font-mono text-xs text-primary">{{ $endpoint['method'] }}</span>
                 {{ $endpoint['title'] }}
             </h2>
-            <x-admin.copy-field :label="$endpoint['title'] . ' URL'">
+            <x-automation.copy-field :label="$endpoint['title'] . ' URL'">
                 <input readonly aria-label="{{ $endpoint['title'] }} URL" value="{{ $endpoint['url'] }}"
                     class="block w-full rounded border border-outline-variant bg-white px-4 py-2.5 font-mono text-sm text-on-surface">
-            </x-admin.copy-field>
+            </x-automation.copy-field>
             <p class="text-sm text-secondary"><strong>Authentication</strong> {{ $endpoint['auth'] }}</p>
             @if (isset($endpoint['note']))
                 <p class="text-sm text-secondary">{{ $endpoint['note'] }}</p>
@@ -205,9 +205,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
                     <details class="space-y-2">
                         <summary class="cursor-pointer text-sm font-semibold text-on-surface">{{ $label }}
                         </summary>
-                        <x-admin.copy-field :label="strtolower($label)">
+                        <x-automation.copy-field :label="strtolower($label)">
                             <pre class="overflow-x-auto rounded border border-outline-variant bg-surface p-3 text-sm"><code>{{ is_array($endpoint[$key]) ? json_encode($endpoint[$key], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) : $endpoint[$key] }}</code></pre>
-                        </x-admin.copy-field>
+                        </x-automation.copy-field>
                     </details>
                 @endif
             @endforeach
@@ -224,8 +224,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation API Reference')] class ex
         </p>
         <p class="text-sm text-secondary">Return HTTP 200 with this JSON within 40 seconds. The reply value should
             contain your workflow's generated text.</p>
-        <x-admin.copy-field label="n8n reply JSON">
+        <x-automation.copy-field label="n8n reply JSON">
             <pre class="overflow-x-auto rounded border border-outline-variant bg-surface p-3 text-sm"><code>{"reply":"Here is the hosting service that fits your needs."}</code></pre>
-        </x-admin.copy-field>
+        </x-automation.copy-field>
     </section>
 </div>

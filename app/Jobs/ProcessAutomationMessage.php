@@ -2,11 +2,13 @@
 
 namespace App\Jobs;
 
+use App\Events\AutomationConversationChanged;
 use App\Models\AutomationWorkspace;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 class ProcessAutomationMessage implements ShouldQueue
 {
@@ -72,7 +74,13 @@ class ProcessAutomationMessage implements ShouldQueue
         }
         $reply = $result?->json('reply');
         $reply = is_string($reply) && filled($reply) ? $reply : $workspace->fallback;
-        if (blank($reply) || DB::table('automation_conversations')->where('id', $conversation->id)->value('paused')
+        if (blank($reply)) {
+            (clone $messages)->where('id', $message->id)->update(['status' => 'no_reply', 'updated_at' => now()]);
+            rescue(fn () => event(new AutomationConversationChanged($channel->workspace_id)));
+
+            return;
+        }
+        if (DB::table('automation_conversations')->where('id', $conversation->id)->value('paused')
             || ! DB::table('automation_channels')->where('id', $channel->id)->value('enabled')) {
             return;
         }
@@ -85,6 +93,7 @@ class ProcessAutomationMessage implements ShouldQueue
         if (! $inserted) {
             return;
         }
+        DB::table('automation_conversations')->where('id', $conversation->id)->update(['updated_at' => now()]);
 
         $outgoing = DB::table('automation_messages')->where('reply_to', $message->id);
         $payload = $channel->platform === 'messenger'
@@ -99,16 +108,37 @@ class ProcessAutomationMessage implements ShouldQueue
                 'external_id' => $response->json('message_id') ?? $response->json('messages.0.id'),
                 'updated_at' => now(),
             ]);
+            if (! $response->successful()) {
+                Log::warning('Meta rejected an automation reply.', [
+                    'conversation_id' => $conversation->id,
+                    'message_id' => $message->id,
+                    'platform' => $channel->platform,
+                    'http_status' => $response->status(),
+                    'meta_code' => (int) $response->json('error.code'),
+                    'meta_subcode' => (int) $response->json('error.error_subcode'),
+                ]);
+            }
         } catch (\Throwable $exception) {
             $outgoing->update(['status' => 'unknown', 'updated_at' => now()]);
             throw $exception;
+        } finally {
+            rescue(fn () => event(new AutomationConversationChanged($channel->workspace_id)));
         }
     }
 
     public function failed(): void
     {
-        DB::table('automation_messages')->where('id', $this->messageId)->update([
+        $updated = DB::table('automation_messages')->where('id', $this->messageId)->update([
             'status' => 'processing_failed', 'updated_at' => now(),
         ]);
+        if ($updated) {
+            $workspaceId = DB::table('automation_messages')
+                ->join('automation_conversations', 'automation_conversations.id', '=', 'automation_messages.conversation_id')
+                ->join('automation_channels', 'automation_channels.id', '=', 'automation_conversations.channel_id')
+                ->where('automation_messages.id', $this->messageId)->value('automation_channels.workspace_id');
+            if ($workspaceId !== null) {
+                rescue(fn () => event(new AutomationConversationChanged($workspaceId)));
+            }
+        }
     }
 }

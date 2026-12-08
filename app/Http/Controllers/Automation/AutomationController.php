@@ -2,13 +2,16 @@
 
 namespace App\Http\Controllers\Automation;
 
+use App\Events\AutomationConversationChanged;
 use App\Http\Controllers\Controller;
+use App\Jobs\FetchMessengerProfile;
 use App\Jobs\ProcessAutomationMessage;
 use App\Services\Knowledge\KnowledgeEmbeddings;
 use App\Models\AutomationWorkspace;
 use App\Models\Product;
 use App\Models\Service;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -74,7 +77,8 @@ class AutomationController extends Controller
                             $message['from'] ?? '',
                             $message['id'] ?? '',
                             $message['text']['body'] ?? '',
-                            is_string($mediaId) && ctype_digit($mediaId) ? $mediaId : null
+                            is_string($mediaId) && ctype_digit($mediaId) ? $mediaId : null,
+                            collect($value['contacts'] ?? [])->firstWhere('wa_id', $message['from'] ?? '')['profile']['name'] ?? null,
                         );
                     }
                 }
@@ -399,7 +403,7 @@ class AutomationController extends Controller
             ->update(['status' => $status, 'updated_at' => now()]);
     }
 
-    private function storeMessage(string $platform, string $account, string $sender, string $externalId, string $body, ?string $voiceReference = null): void
+    private function storeMessage(string $platform, string $account, string $sender, string $externalId, string $body, ?string $voiceReference = null, ?string $displayName = null): void
     {
         if ($sender === '' || $externalId === '') {
             return;
@@ -415,7 +419,7 @@ class AutomationController extends Controller
             $body = 'Voice message';
         }
 
-        DB::transaction(function () use ($channel, $sender, $externalId, $body, $voiceReference): void {
+        DB::transaction(function () use ($channel, $sender, $externalId, $body, $voiceReference, $displayName, $platform): void {
             $now = now();
             DB::table('automation_conversations')->insertOrIgnore([
                 'channel_id' => $channel->id,
@@ -440,9 +444,23 @@ class AutomationController extends Controller
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-            DB::table('automation_conversations')->where('id', $conversation->id)->update(['updated_at' => $now]);
+            $updates = ['updated_at' => $now];
+            if (filled($displayName)) {
+                $updates['display_name'] = mb_substr(trim($displayName), 0, 255);
+            }
+            DB::table('automation_conversations')->where('id', $conversation->id)->update($updates);
+            DB::afterCommit(fn() => rescue(fn() => event(new AutomationConversationChanged($channel->workspace_id))));
             if ($channel->enabled && ! $conversation->paused && filled($body)) {
                 ProcessAutomationMessage::dispatch($id)->afterCommit();
+            }
+            if ($platform === 'messenger' && ! in_array(config('queue.default'), ['sync', 'null'], true)) {
+                DB::afterCommit(function () use ($conversation): void {
+                    rescue(function () use ($conversation): void {
+                        if (! Cache::has('automation:messenger-profile:' . $conversation->id)) {
+                            FetchMessengerProfile::dispatch($conversation->id);
+                        }
+                    });
+                });
             }
         });
     }

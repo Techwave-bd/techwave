@@ -104,9 +104,11 @@ Broadcast::channel('admin.product-purchases', function ($user) {
     return $user && in_array($user->role, [UserRole::ADMIN, UserRole::ADMIN_MANAGER], true);
 });
 
-Broadcast::channel('automation.knowledge.{workspaceId}', function ($user, int $workspaceId): bool {
+$authorizeTechwaveAutomation = function ($user, int $workspaceId): bool {
     $role = $user->role;
 
     return ($role->value ?? $role) === UserRole::ADMIN->value
         && AutomationWorkspace::query()->whereKey($workspaceId)->where('key', 'techwave')->exists();
-});
+};
+Broadcast::channel('automation.knowledge.{workspaceId}', $authorizeTechwaveAutomation);
+Broadcast::channel('automation.conversations.{workspaceId}', $authorizeTechwaveAutomation);

@@ -245,16 +245,24 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                     Connection settings
                 </h3>
                 <p class="mb-6 text-body-sm font-body-sm text-secondary">
-                    Add the HTTPS webhook URL and the Graph API version used by your Meta app.
+                    Configure the n8n webhook and copy the callback URL into your Meta app.
                 </p>
+
+                <div class="mb-6 space-y-2">
+                    <label for="automation-meta-webhook" class="{{ $labelClass }}">Meta webhook URL</label>
+                    <x-automation.copy-field label="Meta webhook URL">
+                        <input id="automation-meta-webhook" readonly value="{{ route('automation.webhook') }}"
+                            class="{{ $fieldClass }}">
+                    </x-automation.copy-field>
+                </div>
 
                 <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
                     <div class="space-y-2">
                         <label for="automation-n8n-url" class="{{ $labelClass }}">n8n production webhook URL</label>
-                        <x-admin.copy-field label="n8n production webhook URL">
+                        <x-automation.copy-field label="n8n production webhook URL">
                             <input id="automation-n8n-url" type="url" wire:model="integration.n8n_url" required
                                 placeholder="https://n8n.example.com/webhook/automation" class="{{ $fieldClass }}">
-                        </x-admin.copy-field>
+                        </x-automation.copy-field>
                         @error('integration.n8n_url')
                             <p class="text-sm text-red-500">{{ $message }}</p>
                         @enderror
@@ -262,10 +270,10 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
 
                     <div class="space-y-2">
                         <label for="automation-meta-version" class="{{ $labelClass }}">Meta Graph API version</label>
-                        <x-admin.copy-field label="Meta Graph API version">
+                        <x-automation.copy-field label="Meta Graph API version">
                             <input id="automation-meta-version" wire:model="integration.meta_version" required
                                 placeholder="v20.0" class="{{ $fieldClass }}">
-                        </x-admin.copy-field>
+                        </x-automation.copy-field>
                         @error('integration.meta_version')
                             <p class="text-sm text-red-500">{{ $message }}</p>
                         @enderror
@@ -285,43 +293,61 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                 <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
                     @foreach (['api_token' => 'Laravel API bearer token', 'n8n_token' => 'n8n webhook bearer token', 'meta_app_secret' => 'Meta app secret', 'meta_verify_token' => 'Meta webhook verify token'] as $key => $label)
                         @php($saved = in_array($key, $savedIntegrationKeys, true))
-                        <div class="space-y-2" x-data="{ visible: false, savedToken: '', loadingToken: false }"
+                        <div class="space-y-2" x-data="{
+                            visible: false,
+                            savedToken: '',
+                            loadingToken: false,
+                            enteredToken() { return document.getElementById('automation-{{ $key }}').value; },
+                            secretToCopy() {
+                                return this.enteredToken() || this.savedToken || ({{ $saved ? 'true' : 'false' }} ? this.fetchToken() : '');
+                            },
+                            async fetchToken() {
+                                this.loadingToken = true;
+                                try {
+                                    this.savedToken = await this.$wire.revealIntegrationSecret('{{ $key }}') || '';
+                                    return this.savedToken;
+                                } finally {
+                                    this.loadingToken = false;
+                                }
+                            },
+                        }"
                             x-on:automation-credentials-saved.window="visible = false; savedToken = ''">
                             <label for="automation-{{ $key }}"
                                 class="{{ $labelClass }}">{{ $label }}</label>
-                            <div class="relative">
-                                <input id="automation-{{ $key }}" x-ref="secret" x-show="!savedToken"
-                                    type="password" x-bind:type="visible ? 'text' : 'password'"
-                                    wire:model="integration.{{ $key }}" autocomplete="new-password"
-                                    placeholder="{{ $saved ? '••••••••••••••••' : 'Enter ' . $label }}"
-                                    class="{{ $fieldClass }} pr-12">
-                                <input x-cloak x-show="savedToken" x-bind:value="savedToken" readonly
-                                    aria-label="Saved {{ $label }}" class="{{ $fieldClass }} pr-12">
-                                <button type="button" x-bind:disabled="loadingToken"
-                                    x-bind:aria-label="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
-                                    x-bind:title="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
-                                    x-bind:aria-pressed="visible ? 'true' : 'false'"
-                                    x-on:click="
-                                    if (visible) {
-                                        visible = false;
-                                        savedToken = '';
-                                        return;
-                                    }
-                                    loadingToken = true;
-                                    try {
-                                        if (!$refs.secret.value && {{ $saved ? 'true' : 'false' }}) {
-                                            savedToken = await $wire.revealIntegrationSecret('{{ $key }}') || '';
+                            <x-automation.copy-field :label="$label" value-expression="secretToCopy()"
+                                :with-trailing-action="true">
+                                <div class="relative">
+                                    <input id="automation-{{ $key }}"
+                                        x-show="!(visible && savedToken && !enteredToken())" type="password"
+                                        x-bind:type="visible ? 'text' : 'password'"
+                                        wire:model="integration.{{ $key }}" autocomplete="new-password"
+                                        placeholder="{{ $saved ? '••••••••••••••••' : 'Enter ' . $label }}"
+                                        class="{{ $fieldClass }} pr-24">
+                                    <input x-cloak x-show="visible && savedToken && !enteredToken()"
+                                        x-bind:value="visible && !enteredToken() ? savedToken : ''" readonly
+                                        aria-label="Saved {{ $label }}" class="{{ $fieldClass }} pr-24">
+                                    <button type="button" x-bind:disabled="loadingToken"
+                                        x-bind:aria-label="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
+                                        x-bind:title="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
+                                        x-bind:aria-pressed="visible ? 'true' : 'false'"
+                                        x-on:click="
+                                        if (visible) {
+                                            visible = false;
+                                            return;
                                         }
+                                        if (enteredToken() || savedToken || !{{ $saved ? 'true' : 'false' }}) {
+                                            visible = true;
+                                            return;
+                                        }
+                                        await fetchToken();
                                         visible = true;
-                                    } finally {
-                                        loadingToken = false;
-                                    }
-                                "
-                                    class="absolute inset-y-0 right-1 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50">
-                                    <span class="material-symbols-outlined text-xl" aria-hidden="true"
-                                        x-text="visible ? 'visibility_off' : 'visibility'">visibility</span>
-                                </button>
-                            </div>
+                                    "
+                                        class="absolute inset-y-0 right-11 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50">
+                                        <span class="material-symbols-outlined text-xl" aria-hidden="true"
+                                            x-text="visible ? 'visibility_off' : 'visibility'">visibility</span>
+                                    </button>
+                                </div>
+                            </x-automation.copy-field>
                             @if ($saved)
                                 <p class="text-xs text-secondary">Saved. Leave blank to keep it or enter a new value to
                                     replace it.</p>
@@ -401,12 +427,14 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                     OpenAI API key
                 </label>
                 <div class="relative">
-                    <input id="automation-openai-key" x-ref="secret" x-show="!savedToken" type="password"
+                    <input id="automation-openai-key" x-ref="secret"
+                        x-show="!(visible && savedToken && !$refs.secret.value)" type="password"
                         x-bind:type="visible ? 'text' : 'password'" wire:model="openAiKey" autocomplete="new-password"
                         spellcheck="false"
                         placeholder="{{ $openAiKeySaved ? '••••••••••••••••' : 'Enter OpenAI API key' }}"
                         class="{{ $fieldClass }} pr-12">
-                    <input x-cloak x-show="savedToken" x-bind:value="savedToken" readonly
+                    <input x-cloak x-show="visible && savedToken && !$refs.secret.value"
+                        x-bind:value="visible && !$refs.secret.value ? savedToken : ''" readonly
                         aria-label="Saved OpenAI API key" class="{{ $fieldClass }} pr-12">
                     <button type="button" x-bind:disabled="loadingToken"
                         x-bind:aria-label="visible ? 'Hide OpenAI API key' : 'Show OpenAI API key'"
@@ -415,14 +443,15 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                         x-on:click="
                         if (visible) {
                             visible = false;
-                            savedToken = '';
+                            return;
+                        }
+                        if ($refs.secret.value || savedToken || !{{ $openAiKeySaved ? 'true' : 'false' }}) {
+                            visible = true;
                             return;
                         }
                         loadingToken = true;
                         try {
-                            if (!$refs.secret.value && {{ $openAiKeySaved ? 'true' : 'false' }}) {
-                                savedToken = await $wire.revealIntegrationSecret('knowledge_openai_key') || '';
-                            }
+                            savedToken = await $wire.revealIntegrationSecret('knowledge_openai_key') || '';
                             visible = true;
                         } finally {
                             loadingToken = false;
