@@ -787,6 +787,17 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     <section id="automation-conversations" x-cloak x-show="section === 'conversations'" class="space-y-6"
         x-data="{
             inboxPlatform: 'messenger',
+            init() {
+                if (new URLSearchParams(window.location.search).get('inbox') === 'whatsapp') {
+                    this.inboxPlatform = 'whatsapp';
+                }
+            },
+            selectInbox(platform) {
+                const url = new URL(window.location.href);
+                url.searchParams.set('inbox', platform);
+                window.history.replaceState(window.history.state, '', url);
+                this.inboxPlatform = platform;
+            },
             scrollToBottom() {
                 this.$nextTick(() => requestAnimationFrame(() => {
                     const chatBox = this.$refs.chatBox;
@@ -816,7 +827,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                 </div>
                 <nav aria-label="Inbox channels" class="grid grid-cols-2 gap-1 border-b border-slate-100 p-2">
                     @foreach (['messenger' => 'Messenger', 'whatsapp' => 'WhatsApp'] as $platform => $label)
-                        <button type="button" x-on:click="inboxPlatform = '{{ $platform }}'"
+                        <button type="button" x-on:click="selectInbox('{{ $platform }}')"
                             x-bind:aria-pressed="inboxPlatform === '{{ $platform }}' ? 'true' : 'false'"
                             x-bind:class="inboxPlatform === '{{ $platform }}' ? '{{ $platform === 'whatsapp' ? 'bg-green-50' : 'bg-blue-50' }}' : ''"
                             @class([
