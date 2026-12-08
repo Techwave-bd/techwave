@@ -818,8 +818,16 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                     @foreach (['messenger' => 'Messenger', 'whatsapp' => 'WhatsApp'] as $platform => $label)
                         <button type="button" x-on:click="inboxPlatform = '{{ $platform }}'"
                             x-bind:aria-pressed="inboxPlatform === '{{ $platform }}' ? 'true' : 'false'"
-                            x-bind:class="inboxPlatform === '{{ $platform }}' ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:bg-slate-50'"
-                            class="cursor-pointer rounded-md px-2 py-2 text-sm font-semibold transition">{{ $label }}</button>
+                            x-bind:class="inboxPlatform === '{{ $platform }}' ? '{{ $platform === 'whatsapp' ? 'bg-green-50' : 'bg-blue-50' }}' : ''"
+                            @class([
+                                'inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-2 py-2 text-sm font-semibold transition',
+                                'text-green-700 hover:bg-green-50' => $platform === 'whatsapp',
+                                'text-blue-700 hover:bg-blue-50' => $platform === 'messenger',
+                            ])>
+                            <img src="{{ asset('assets/images/automation-' . $platform . '.svg') }}" alt=""
+                                width="18" height="18" class="size-[18px] shrink-0">
+                            {{ $label }}
+                        </button>
                     @endforeach
                 </nav>
                 @foreach ($conversationsByPlatform as $platform => $conversations)
