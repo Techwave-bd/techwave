@@ -78,7 +78,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 
     private function syncIndexingResults(AutomationWorkspace $workspace, bool $notify): void
     {
-        $sources = $workspace->sources()
+        $sources = $workspace
+            ->sources()
             ->where('enabled', true)
             ->where('indexing_driver', 'laravel')
             ->whereIn('status', ['indexed', 'failed'])
@@ -86,19 +87,14 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 
         $results = [];
         foreach ($sources as $source) {
-            $result = $source->revision.':'.$source->status;
+            $result = $source->revision . ':' . $source->status;
             $results[$source->id] = $result;
-            if (! $notify || ($this->indexingResults[$source->id] ?? null) === $result) {
+            if (!$notify || ($this->indexingResults[$source->id] ?? null) === $result) {
                 continue;
             }
 
             $success = $source->status === 'indexed';
-            $this->dispatch('toast',
-                message: $success
-                    ? 'Indexing complete for '.$source->title.'.'
-                    : 'Indexing failed for '.$source->title.'. Check the Laravel log for details.',
-                type: $success ? 'success' : 'error',
-            );
+            $this->dispatch('toast', message: $success ? 'Indexing complete for ' . $source->title . '.' : 'Indexing failed for ' . $source->title . '. Check the Laravel log for details.', type: $success ? 'success' : 'error');
         }
 
         $this->indexingResults = $results;
@@ -177,7 +173,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public function addSource(): void
     {
         $workspace = $this->workspace();
-        if (! app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
+        if (!app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
             $this->dispatch('toast', message: 'Please add an OpenAI API key in Automation Credentials before uploading a file or adding a website.', type: 'error');
 
             return;
@@ -266,7 +262,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
         DB::transaction(function () use ($workspace, $source, $id): void {
             $current = (clone $source)->lockForUpdate()->first();
             abort_unless($current, 404);
-            if (! $current->enabled && ! app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
+            if (!$current->enabled && !app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
                 $this->dispatch('toast', message: 'Please add an OpenAI API key in Automation Credentials before enabling this source.', type: 'error');
 
                 return;
@@ -274,13 +270,13 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
 
             $revision = Str::uuid()->toString();
             $source->update([
-                'enabled' => ! $current->enabled,
+                'enabled' => !$current->enabled,
                 'status' => 'pending',
                 'revision' => $revision,
                 'indexing_driver' => 'laravel',
                 'updated_at' => now(),
             ]);
-            if (! $current->enabled) {
+            if (!$current->enabled) {
                 \App\Jobs\ProcessKnowledgeSource::dispatch($current->workspace_id, $id, $revision)->afterCommit();
             }
         });
@@ -289,15 +285,20 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     public function reindexSource(int $id): void
     {
         $workspace = $this->workspace();
-        if (! app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
+        if (!app(KnowledgeEmbeddings::class)->hasApiKey($workspace)) {
             $this->dispatch('toast', message: 'Please add an OpenAI API key in Automation Credentials before re-indexing.', type: 'error');
 
             return;
         }
 
         $revision = Str::uuid()->toString();
-        $updated = $workspace->sources()->toBase()->where('id', $id)->where('enabled', true)
-            ->where('status', '!=', 'processing')->update([
+        $updated = $workspace
+            ->sources()
+            ->toBase()
+            ->where('id', $id)
+            ->where('enabled', true)
+            ->where('status', '!=', 'processing')
+            ->update([
                 'indexing_driver' => 'laravel',
                 'revision' => $revision,
                 'status' => 'pending',
@@ -374,20 +375,20 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
     {
         $workspace = $this->workspace();
         $conversationQuery = $this->conversations();
-        $selected = (clone $conversationQuery)
-            ->where('automation_conversations.id', $this->thread)
-            ->first(['automation_conversations.*', 'automation_channels.platform']);
+        $selected = (clone $conversationQuery)->where('automation_conversations.id', $this->thread)->first(['automation_conversations.*', 'automation_channels.platform']);
         return [
             'savedChannelIds' => $workspace->channels()->where('current_connection', true)->pluck('external_id', 'platform'),
             'sources' => $workspace->sources()->latest('id')->get(),
             'hasOpenAiKey' => app(KnowledgeEmbeddings::class)->hasApiKey($workspace),
             'conversationsByPlatform' => collect(['messenger', 'whatsapp'])->mapWithKeys(
-                fn ($platform) => [$platform => (clone $conversationQuery)
-                    ->where('automation_channels.platform', $platform)
-                    ->with('latestMessage')
-                    ->latest('automation_conversations.updated_at')
-                    ->limit(100)
-                    ->get(['automation_conversations.*', 'automation_channels.platform'])],
+                fn($platform) => [
+                    $platform => (clone $conversationQuery)
+                        ->where('automation_channels.platform', $platform)
+                        ->with('latestMessage')
+                        ->latest('automation_conversations.updated_at')
+                        ->limit(100)
+                        ->get(['automation_conversations.*', 'automation_channels.platform']),
+                ],
             ),
             'messages' => $selected ? $selected->messages()->orderBy('id')->get() : collect(),
             'currentConversation' => $selected,
@@ -457,16 +458,15 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
             <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
                 @foreach (['messenger' => 'Facebook Messenger', 'whatsapp' => 'WhatsApp Business'] as $platform => $name)
                     @php($hasSavedToken = $savedChannelIds->get($platform) === $channels[$platform]['id'])
-                    <form wire:submit="saveChannel('{{ $platform }}')"
-                        x-data="{ visible: false, savedToken: '', loadingToken: false }"
+                    <form wire:submit="saveChannel('{{ $platform }}')" x-data="{ visible: false, savedToken: '', loadingToken: false }"
                         class="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
                         <h3 class="text-h3 font-h2 text-on-surface">{{ $name }}</h3>
                         <div class="space-y-2">
                             <label for="channel-id-{{ $platform }}"
                                 class="{{ $labelClass }}">{{ $platform === 'messenger' ? 'Page ID' : 'Phone number ID' }}</label>
-                            <input id="channel-id-{{ $platform }}" x-ref="channelId" wire:model="channels.{{ $platform }}.id"
-                                x-on:input="savedToken = ''; visible = false"
-                                inputmode="numeric" required
+                            <input id="channel-id-{{ $platform }}" x-ref="channelId"
+                                wire:model="channels.{{ $platform }}.id"
+                                x-on:input="savedToken = ''; visible = false" inputmode="numeric" required
                                 placeholder="{{ $platform === 'messenger' ? 'Enter your Facebook Page ID' : 'Enter your WhatsApp phone number ID' }}"
                                 class="{{ $fieldClass }}">
                             @error("channels.$platform.id")
@@ -483,8 +483,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                             <label for="channel-token-{{ $platform }}" class="{{ $labelClass }}">Access
                                 token</label>
                             <div class="relative">
-                                <input id="channel-token-{{ $platform }}" x-ref="token" x-show="!(visible && savedToken && !$refs.token.value)"
-                                    type="password" x-bind:type="visible ? 'text' : 'password'"
+                                <input id="channel-token-{{ $platform }}" x-ref="token"
+                                    x-show="!(visible && savedToken && !$refs.token.value)" type="password"
+                                    x-bind:type="visible ? 'text' : 'password'"
                                     wire:model="channels.{{ $platform }}.token" autocomplete="new-password"
                                     placeholder="{{ $hasSavedToken ? '••••••••••••••••' : 'Paste a new Meta access token' }}"
                                     class="{{ $fieldClass }} pr-12">
@@ -738,8 +739,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                     <div class="flex items-center gap-2">
                                         @if ($source->enabled && $state !== 'processing')
                                             <button type="button" wire:click="reindexSource({{ $source->id }})"
-                                                wire:loading.attr="disabled" wire:target="reindexSource({{ $source->id }})"
-                                                title="Re-index" aria-label="Re-index"
+                                                wire:loading.attr="disabled"
+                                                wire:target="reindexSource({{ $source->id }})" title="Re-index"
+                                                aria-label="Re-index"
                                                 class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-primary hover:text-primary disabled:opacity-60">
                                                 <span class="material-symbols-outlined text-sm"
                                                     aria-hidden="true">refresh</span>
@@ -752,8 +754,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                             <span class="material-symbols-outlined text-sm"
                                                 aria-hidden="true">{{ $source->enabled ? 'pause_circle' : 'play_circle' }}</span>
                                         </button>
-                                        <button type="button"
-                                            title="Delete" aria-label="Delete"
+                                        <button type="button" title="Delete" aria-label="Delete"
                                             x-on:click="confirmAlert({
                                             title: 'Delete knowledge source?',
                                             message: 'This permanently removes the source and any file uploaded with it.',
@@ -829,7 +830,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                     @foreach (['messenger' => 'Messenger', 'whatsapp' => 'WhatsApp'] as $platform => $label)
                         <button type="button" x-on:click="selectInbox('{{ $platform }}')"
                             x-bind:aria-pressed="inboxPlatform === '{{ $platform }}' ? 'true' : 'false'"
-                            x-bind:class="inboxPlatform === '{{ $platform }}' ? '{{ $platform === 'whatsapp' ? 'bg-green-50' : 'bg-blue-50' }}' : ''"
+                            x-bind:class="inboxPlatform === '{{ $platform }}' ?
+                                '{{ $platform === 'whatsapp' ? 'bg-green-50' : 'bg-blue-50' }}' : ''"
                             @class([
                                 'inline-flex cursor-pointer items-center justify-center gap-2 rounded-md px-2 py-2 text-sm font-semibold transition',
                                 'text-green-700 hover:bg-green-50' => $platform === 'whatsapp',
@@ -842,111 +844,116 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                     @endforeach
                 </nav>
                 @foreach ($conversationsByPlatform as $platform => $conversations)
-                <div wire:key="inbox-list-{{ $platform }}" x-show="inboxPlatform === '{{ $platform }}'"
-                    class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
-                    @forelse ($conversations as $conversation)
-                        <button type="button" wire:key="inbox-conversation-{{ $conversation->id }}" wire:click="openThread({{ $conversation->id }})"
-                            @if ($thread === $conversation->id) aria-current="true" @endif
-                            class="flex w-full cursor-pointer items-start gap-3 border-l-2 px-4 py-3 text-left transition {{ $thread === $conversation->id ? 'border-blue-600 bg-blue-50/70' : 'border-transparent hover:bg-slate-50' }}">
-                            <x-automation.contact-avatar :conversation="$conversation" />
-                            <span class="min-w-0 flex-1">
-                                <span class="flex items-baseline justify-between gap-2">
-                                    <span
-                                        class="truncate text-sm font-semibold text-slate-900">{{ $conversation->display_name ?: $conversation->sender_id }}</span>
-                                    <span class="shrink-0 text-[10px] text-slate-400">
-                                        @if ($conversation->updated_at)
-                                            {{ \Illuminate\Support\Carbon::parse($conversation->updated_at)->diffForHumans() }}
-                                        @endif
+                    <div wire:key="inbox-list-{{ $platform }}" x-show="inboxPlatform === '{{ $platform }}'"
+                        class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
+                        @forelse ($conversations as $conversation)
+                            <button type="button" wire:key="inbox-conversation-{{ $conversation->id }}"
+                                wire:click="openThread({{ $conversation->id }})"
+                                @if ($thread === $conversation->id) aria-current="true" @endif
+                                class="flex w-full cursor-pointer items-start gap-3 border-l-2 px-4 py-3 text-left transition {{ $thread === $conversation->id ? 'border-blue-600 bg-blue-50/70' : 'border-transparent hover:bg-slate-50' }}">
+                                <x-automation.contact-avatar :conversation="$conversation" />
+                                <span class="min-w-0 flex-1">
+                                    <span class="flex items-baseline justify-between gap-2">
+                                        <span
+                                            class="truncate text-sm font-semibold text-slate-900">{{ $conversation->display_name ?: $conversation->sender_id }}</span>
+                                        <span class="shrink-0 text-[10px] text-slate-400">
+                                            @if ($conversation->updated_at)
+                                                {{ \Illuminate\Support\Carbon::parse($conversation->updated_at)->diffForHumans() }}
+                                            @endif
+                                        </span>
+                                    </span>
+                                    <span class="mt-0.5 block truncate text-xs text-slate-500">
+                                        {{ $conversation->latestMessage?->direction === 'outgoing' ? 'Bot: ' : '' }}{{ $conversation->latestMessage?->body ?: 'No text preview' }}
                                     </span>
                                 </span>
-                                <span class="mt-0.5 block truncate text-xs text-slate-500">
-                                    {{ $conversation->latestMessage?->direction === 'outgoing' ? 'Bot: ' : '' }}{{ $conversation->latestMessage?->body ?: 'No text preview' }}
-                                </span>
-                            </span>
-                            @if ($conversation->paused)
-                                <span
-                                    class="mt-0.5 shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">Paused</span>
-                            @endif
-                        </button>
-                    @empty
-                        <p class="px-4 py-10 text-center text-sm text-slate-500">No conversations on this channel yet.</p>
-                    @endforelse
-                </div>
+                                @if ($conversation->paused)
+                                    <span
+                                        class="mt-0.5 shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">Paused</span>
+                                @endif
+                            </button>
+                        @empty
+                            <p class="px-4 py-10 text-center text-sm text-slate-500">No conversations on this channel
+                                yet.</p>
+                        @endforelse
+                    </div>
                 @endforeach
             </div>
 
             <div class="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
                 @if ($currentConversation)
-                    <div x-show="inboxPlatform === '{{ $currentConversation->platform }}'" class="flex min-h-0 flex-1 flex-col">
-                    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-                        <div class="flex min-w-0 items-center gap-3">
-                            <x-automation.contact-avatar :conversation="$currentConversation" size="size-10" />
-                            <div class="min-w-0">
-                                <p class="truncate text-sm font-semibold text-slate-900">
-                                    {{ $currentConversation->display_name ?: $currentConversation->sender_id }}</p>
-                                <p class="truncate text-xs text-slate-500">{{ $currentConversation->sender_id }}</p>
-                            </div>
-                            @if ($currentConversation->paused)
-                                <span
-                                    class="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">Bot
-                                    paused</span>
-                            @endif
-                        </div>
-                        <button type="button" wire:click="togglePause({{ $currentConversation->id }})"
-                            class="{{ $secondaryButtonClass }}">
-                            <span class="material-symbols-outlined text-base"
-                                aria-hidden="true">{{ $currentConversation->paused ? 'play_arrow' : 'pause' }}</span>
-                            {{ $currentConversation->paused ? 'Resume bot' : 'Pause bot' }}
-                        </button>
-                    </div>
-                    <ol wire:key="automation-thread-{{ $currentConversation->id }}" x-ref="chatBox"
-                        x-init="scrollToBottom()"
-                        class="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-6">
-                        @forelse ($messages as $message)
-                            @php($outgoing = $message->direction === 'outgoing')
-                            <li wire:key="message-{{ $message->id }}"
-                                class="flex items-end gap-2 {{ $outgoing ? 'justify-end' : 'justify-start' }}">
-                                @unless ($outgoing)
-                                    <x-automation.contact-avatar :conversation="$currentConversation" size="size-7" />
-                                @endunless
-                                <div class="max-w-[78%] sm:max-w-md">
-                                    <div
-                                        class="mb-1 flex items-center gap-1.5 text-[10px] text-slate-400 {{ $outgoing ? 'justify-end' : '' }}">
-                                        <span>{{ $outgoing ? 'Bot' : ($currentConversation->display_name ?: 'Customer') }}</span>
-                                        <span aria-hidden="true">·</span>
-                                        <span>
-                                            @if ($message->created_at)
-                                                {{ \Illuminate\Support\Carbon::parse($message->created_at)->format('M j, g:i A') }}
-                                            @endif
-                                        </span>
-                                    </div>
-                                    <div
-                                        class="rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm {{ $outgoing ? 'rounded-br-sm bg-blue-600 text-white' : 'rounded-bl-sm border border-slate-200 bg-white text-slate-700' }}">
-                                        <p class="whitespace-pre-wrap break-words">{!! nl2br(e($message->body)) !!}</p>
-                                    </div>
-                                    @if (($outgoing && $message->status) || in_array($message->status, ['processing_failed', 'no_reply'], true))
-                                        <p
-                                            class="mt-1 text-right text-[10px] {{ in_array($message->status, ['failed', 'processing_failed', 'no_reply'], true) ? 'text-rose-500' : 'text-slate-400' }}">
-                                            {{ ucfirst(str_replace('_', ' ', $message->status)) }}
-                                        </p>
-                                    @endif
+                    <div x-show="inboxPlatform === '{{ $currentConversation->platform }}'"
+                        class="flex min-h-0 flex-1 flex-col">
+                        <div
+                            class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                            <div class="flex min-w-0 items-center gap-3">
+                                <x-automation.contact-avatar :conversation="$currentConversation" size="size-10" />
+                                <div class="min-w-0">
+                                    <p class="truncate text-sm font-semibold text-slate-900">
+                                        {{ $currentConversation->display_name ?: $currentConversation->sender_id }}</p>
+                                    <p class="truncate text-xs text-slate-500">{{ $currentConversation->sender_id }}
+                                    </p>
                                 </div>
-                            </li>
-                        @empty
-                            <li class="py-10 text-center text-sm text-slate-500">No messages in this conversation yet.
-                            </li>
-                        @endforelse
-                    </ol>
+                                @if ($currentConversation->paused)
+                                    <span
+                                        class="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">Bot
+                                        paused</span>
+                                @endif
+                            </div>
+                            <button type="button" wire:click="togglePause({{ $currentConversation->id }})"
+                                class="{{ $secondaryButtonClass }}">
+                                <span class="material-symbols-outlined text-base"
+                                    aria-hidden="true">{{ $currentConversation->paused ? 'play_arrow' : 'pause' }}</span>
+                                {{ $currentConversation->paused ? 'Resume bot' : 'Pause bot' }}
+                            </button>
+                        </div>
+                        <ol wire:key="automation-thread-{{ $currentConversation->id }}" x-ref="chatBox"
+                            x-init="scrollToBottom()"
+                            class="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50 px-4 py-5 sm:px-6">
+                            @forelse ($messages as $message)
+                                @php($outgoing = $message->direction === 'outgoing')
+                                <li wire:key="message-{{ $message->id }}"
+                                    class="flex items-end gap-2 {{ $outgoing ? 'justify-end' : 'justify-start' }}">
+                                    @unless ($outgoing)
+                                        <x-automation.contact-avatar :conversation="$currentConversation" size="size-7" />
+                                    @endunless
+                                    <div class="max-w-[78%] sm:max-w-md">
+                                        <div
+                                            class="mb-1 flex items-center gap-1.5 text-[10px] text-slate-400 {{ $outgoing ? 'justify-end' : '' }}">
+                                            <span>{{ $outgoing ? 'Bot' : ($currentConversation->display_name ?: 'Customer') }}</span>
+                                            <span aria-hidden="true">·</span>
+                                            <span>
+                                                @if ($message->created_at)
+                                                    {{ \Illuminate\Support\Carbon::parse($message->created_at)->format('M j, g:i A') }}
+                                                @endif
+                                            </span>
+                                        </div>
+                                        <div
+                                            class="rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm {{ $outgoing ? 'rounded-br-sm bg-blue-600 text-white' : 'rounded-bl-sm border border-slate-200 bg-white text-slate-700' }}">
+                                            <p class="whitespace-pre-wrap break-words">{!! nl2br(e($message->body)) !!}</p>
+                                        </div>
+                                        @if (($outgoing && $message->status) || in_array($message->status, ['processing_failed', 'no_reply'], true))
+                                            <p
+                                                class="mt-1 text-right text-[10px] {{ in_array($message->status, ['failed', 'processing_failed', 'no_reply'], true) ? 'text-rose-500' : 'text-slate-400' }}">
+                                                {{ ucfirst(str_replace('_', ' ', $message->status)) }}
+                                            </p>
+                                        @endif
+                                    </div>
+                                </li>
+                            @empty
+                                <li class="py-10 text-center text-sm text-slate-500">No messages in this conversation
+                                    yet.
+                                </li>
+                            @endforelse
+                        </ol>
                     </div>
                 @endif
-                    <div @if ($currentConversation) x-show="inboxPlatform !== '{{ $currentConversation->platform }}'" @endif
-                        class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-                        <span class="material-symbols-outlined text-4xl text-slate-300"
-                            aria-hidden="true">forum</span>
-                        <p class="text-sm font-semibold text-slate-700">Select a conversation</p>
-                        <p class="max-w-xs text-xs text-slate-500">Choose a chat from the inbox to read its messages
-                            and control the bot.</p>
-                    </div>
+                <div @if ($currentConversation) x-show="inboxPlatform !== '{{ $currentConversation->platform }}'" @endif
+                    class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+                    <span class="material-symbols-outlined text-4xl text-slate-300" aria-hidden="true">forum</span>
+                    <p class="text-sm font-semibold text-slate-700">Select a conversation</p>
+                    <p class="max-w-xs text-xs text-slate-500">Choose a chat from the inbox to read its messages
+                        and control the bot.</p>
+                </div>
             </div>
         </div>
     </section>
