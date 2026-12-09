@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\Seo;
 
+use App\Http\Controllers\Controller;
 use App\Models\SeoReport;
 use App\Support\Seo\Entitlements;
 use App\Support\Seo\ReportPresenter;

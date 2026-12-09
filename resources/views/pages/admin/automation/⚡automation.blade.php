@@ -838,7 +838,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                 'text-blue-700 hover:bg-blue-50' => $platform === 'messenger',
                             ])>
                             <img src="{{ asset('assets/images/automation-' . $platform . '.svg') }}" alt=""
-                                width="18" height="18" class="size-[18px] shrink-0">
+                                width="18" height="18" class="size-4.5 shrink-0">
                             {{ $label }}
                         </button>
                     @endforeach
@@ -929,7 +929,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation')] class extends Componen
                                         </div>
                                         <div
                                             class="rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-sm {{ $outgoing ? 'rounded-br-sm bg-blue-600 text-white' : 'rounded-bl-sm border border-slate-200 bg-white text-slate-700' }}">
-                                            <p class="whitespace-pre-wrap break-words">{!! nl2br(e($message->body)) !!}</p>
+                                            <p class="whitespace-pre-wrap wrap-break-word">{!! nl2br(e($message->body)) !!}</p>
                                         </div>
                                         @if (($outgoing && $message->status) || in_array($message->status, ['processing_failed', 'no_reply'], true))
                                             <p

@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\QrCode;
 
+use App\Http\Controllers\Controller;
 use App\Support\QrCode\PreviewStore;
 use Symfony\Component\HttpFoundation\Response;
 

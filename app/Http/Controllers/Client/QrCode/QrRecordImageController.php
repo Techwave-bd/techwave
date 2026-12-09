@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\QrCode;
 
+use App\Http\Controllers\Controller;
 use App\Models\SiteSetting;
 use App\Models\TrackedQrCode;
 use App\Support\QrCode\DesignGenerator;

@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\Subscriptions;
 
+use App\Http\Controllers\Controller;
 use App\Models\Invoice;
 use App\Models\InvoiceTemplate;
 use App\Models\SiteSetting;

@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\Checkout;
 
+use App\Http\Controllers\Controller;
 use App\Events\PricingPlanBookingCreated;
 use App\Models\PricingOrder;
 use App\Models\PricingPlan;

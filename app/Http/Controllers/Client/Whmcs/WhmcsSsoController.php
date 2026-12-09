@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\Whmcs;
 
+use App\Http\Controllers\Controller;
 use App\Services\WhmcsApi;
 use App\Services\WhmcsApiException;
 use Illuminate\Http\RedirectResponse;

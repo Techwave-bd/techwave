@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\Payments;
 
+use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\CheckoutPayment;
 use App\Models\ProductPurchase;

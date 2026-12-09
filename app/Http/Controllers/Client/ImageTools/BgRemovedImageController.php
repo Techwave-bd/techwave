@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\ImageTools;
 
+use App\Http\Controllers\Controller;
 use App\Models\ToolCategory;
 use App\Models\UserBgRemovedImage;
 use Illuminate\Http\Request;

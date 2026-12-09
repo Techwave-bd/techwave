@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Shared\Invoices;
 
+use App\Http\Controllers\Controller;
 use App\Models\SiteSetting;
 use App\Services\WhmcsApi;
 use App\Services\WhmcsApiException;

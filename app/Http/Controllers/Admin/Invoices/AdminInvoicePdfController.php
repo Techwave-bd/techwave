@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Admin\Invoices;
 
+use App\Http\Controllers\Controller;
 use App\Models\Invoice;
 use App\Models\InvoiceTemplate;
 use App\Models\SiteSetting;

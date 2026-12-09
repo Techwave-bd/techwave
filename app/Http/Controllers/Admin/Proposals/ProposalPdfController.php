@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Admin\Proposals;
 
+use App\Http\Controllers\Controller;
 use App\Models\Proposal;
 use App\Models\ProposalTemplate;
 use App\Models\SiteSetting;

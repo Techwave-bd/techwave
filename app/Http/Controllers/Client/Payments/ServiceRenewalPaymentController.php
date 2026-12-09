@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\Payments;
 
+use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Services\ServiceRenewalManualPayment;
 use App\Services\ServiceRenewalPayment;

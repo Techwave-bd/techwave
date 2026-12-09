@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\TempMail;
 
+use App\Http\Controllers\Controller;
 use App\Services\TempMailService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;

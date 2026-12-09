@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\Products;
 
+use App\Http\Controllers\Controller;
 use App\Models\NetworkLicense;
 use App\Models\Product;
 use App\Services\NetworkLicensing;

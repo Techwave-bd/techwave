@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\NetworkLicenses;
 
+use App\Http\Controllers\Controller;
 use App\Exceptions\LicenseSigningException;
 use App\Services\NetworkLicensing;
 use App\Services\Products\ProductContent;

@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Http\Controllers;
+namespace App\Http\Controllers\Client\ImageTools;
 
+use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Storage;
 
 class ResizedImageController extends Controller
