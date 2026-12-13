@@ -203,6 +203,9 @@ Route::middleware(['auth', 'verified', 'role:client,admin'])->group(function () 
     Route::livewire('account/profile', 'pages::client.account.profile')->name('account.profile');
     Route::livewire('account/change-password', 'pages::client.account.change-password')->name('account.change-password');
 
+    //Clients Automation
+    Route::livewire('account/automation/{order?}', 'pages::client.account.automation.automation')->whereNumber('order')->name('account.automation');
+
     // WHMCS Integration
     Route::livewire('account/link-whmcs', 'pages::client.account.whmcs.link-whmcs')->name('account.link-whmcs');
     Route::livewire('account/billing-invoices', 'pages::client.account.whmcs.billing-invoices')->name('account.billing-invoices');
@@ -520,4 +523,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin,manager,
     Route::livewire('/automation/credentials', 'pages::admin.automation.credentials')->name('automation.credentials');
     Route::livewire('/automation/integration', 'pages::admin.automation.integration')->name('automation.integration');
     Route::livewire('/automation/api-reference', 'pages::admin.automation.api')->name('automation.api');
+
+    Route::livewire('/automation/clients', 'pages::admin.automation.clients')->middleware('role:admin')->name('automation.clients');
+    Route::livewire('/automation/customer-setups', 'pages::admin.automation.customer-setups')->middleware('role:admin')->name('automation.customer-setups');
 });

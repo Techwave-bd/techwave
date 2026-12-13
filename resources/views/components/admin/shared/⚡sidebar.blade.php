@@ -519,7 +519,8 @@ new class extends Component {
                 </button>
                 <div id="admin-automation-navigation" x-show="open && !sidebarCollapsed" x-collapse
                     class="ml-4 space-y-1 border-l border-slate-200 pl-3">
-                    @foreach (['admin.automation' => 'Overview', 'admin.automation.credentials' => 'Credentials', 'admin.automation.integration' => 'API Integration', 'admin.automation.api' => 'API Reference'] as $destination => $label)
+                    @foreach (['admin.automation' => 'Overview', 'admin.automation.clients' => 'Client Automation Setups', 'admin.automation.customer-setups' => 'Customer Setups', 'admin.automation.credentials' => 'Credentials', 'admin.automation.integration' => 'API Integration', 'admin.automation.api' => 'API Reference'] as $destination => $label)
+                        @continue(in_array($destination, ['admin.automation.clients', 'admin.automation.customer-setups'], true) && (auth()->user()?->role->value ?? auth()->user()?->role) !== 'admin')
                         <a href="{{ route($destination) }}" wire:navigate
                             wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                             class="block rounded-xl px-4 py-2.5 font-manrope text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900">

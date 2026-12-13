@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class AutomationChannel extends Model
 {
-        protected $hidden = ['access_token'];
+    protected $hidden = ['access_token'];
 
     protected function casts(): array
     {

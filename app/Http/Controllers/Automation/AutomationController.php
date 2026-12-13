@@ -18,9 +18,10 @@ use Illuminate\Support\Facades\Storage;
 
 class AutomationController extends Controller
 {
-    public function verify(Request $request)
+    public function verify(Request $request, ?int $clientWorkspace = null)
     {
-        $token = $this->integration()['meta_verify_token'] ?? null;
+        $token = $this->metaWorkspace($clientWorkspace)?->integration_settings['meta_verify_token']
+            ?? ($clientWorkspace === null ? ($this->integration()['meta_verify_token'] ?? null) : null);
 
         $mode = $request->query('hub_mode') ?? $request->query('hub.mode');
         $provided = $request->query('hub_verify_token') ?? $request->query('hub.verify_token');
@@ -34,26 +35,35 @@ class AutomationController extends Controller
         return response((string) ($request->query('hub_challenge') ?? $request->query('hub.challenge')), 200, ['Content-Type' => 'text/plain']);
     }
 
-    public function receive(Request $request)
+    public function receive(Request $request, ?int $clientWorkspace = null)
     {
-        $secret = $this->integration()['meta_app_secret'] ?? null;
+        $workspace = $this->metaWorkspace($clientWorkspace);
+        $secret = $clientWorkspace === null
+            ? ($this->integration()['meta_app_secret'] ?? null)
+            : ($workspace?->integration_settings['meta_app_secret'] ?? null);
         abort_unless(is_string($secret) && $secret !== ''
             && hash_equals(
                 'sha256=' . hash_hmac('sha256', $request->getContent(), $secret),
                 (string) $request->header('X-Hub-Signature-256')
             ), 403);
 
+        abort_unless($workspace, 404);
+        if ($clientWorkspace !== null && $request->input('object') !== 'page') {
+            return response('EVENT_RECEIVED');
+        }
+
         foreach ($request->input('entry', []) as $entry) {
             if ($request->input('object') === 'page') {
                 foreach ($entry['messaging'] ?? [] as $event) {
                     foreach ($event['delivery']['mids'] ?? [] as $messageId) {
-                        $this->recordDelivery('messenger', $entry['id'] ?? '', $messageId, 'delivered');
+                        $this->recordDelivery($workspace->id, 'messenger', $entry['id'] ?? '', $messageId, 'delivered');
                     }
                     if (! ($event['message']['is_echo'] ?? false)) {
                         $message = $event['message'] ?? [];
                         $audio = collect($message['attachments'] ?? [])->firstWhere('type', 'audio');
                         $url = $audio['payload']['url'] ?? null;
                         $this->storeMessage(
+                            $workspace->id,
                             'messenger',
                             $entry['id'] ?? '',
                             $event['sender']['id'] ?? '',
@@ -67,11 +77,12 @@ class AutomationController extends Controller
                 foreach ($entry['changes'] ?? [] as $change) {
                     $value = $change['value'] ?? [];
                     foreach ($value['statuses'] ?? [] as $status) {
-                        $this->recordDelivery('whatsapp', $value['metadata']['phone_number_id'] ?? '', $status['id'] ?? '', $status['status'] ?? '');
+                        $this->recordDelivery($workspace->id, 'whatsapp', $value['metadata']['phone_number_id'] ?? '', $status['id'] ?? '', $status['status'] ?? '');
                     }
                     foreach ($value['messages'] ?? [] as $message) {
                         $mediaId = ($message['type'] ?? null) === 'audio' ? ($message['audio']['id'] ?? null) : null;
                         $this->storeMessage(
+                            $workspace->id,
                             'whatsapp',
                             $value['metadata']['phone_number_id'] ?? '',
                             $message['from'] ?? '',
@@ -124,13 +135,25 @@ class AutomationController extends Controller
 
     public function voice(Request $request, int $message)
     {
-        $workspace = $this->workspace($request);
+        return $this->downloadVoice($this->workspace($request), $message);
+    }
+
+    public function clientVoice(int $clientWorkspace, int $message)
+    {
+        return $this->downloadVoice($this->metaWorkspace($clientWorkspace), $message, true);
+    }
+
+    private function downloadVoice(AutomationWorkspace $workspace, int $message, bool $client = false)
+    {
         $voice = DB::table('automation_messages as messages')
             ->join('automation_conversations as conversations', 'conversations.id', '=', 'messages.conversation_id')
             ->join('automation_channels as channels', 'channels.id', '=', 'conversations.channel_id')
             ->where('channels.workspace_id', $workspace->id)
             ->where('messages.id', $message)->where('messages.direction', 'incoming')
             ->whereNotNull('messages.voice_reference')
+            ->when($client, fn($query) => $query->where('channels.enabled', true)
+                ->where('channels.current_connection', true)->where('channels.platform', 'messenger')
+                ->where('conversations.paused', false))
             ->first(['messages.voice_reference', 'channels.platform', 'channels.external_id', 'channels.access_token']);
         abort_unless($voice, 404);
 
@@ -382,7 +405,14 @@ class AutomationController extends Controller
         return AutomationWorkspace::integration(AutomationWorkspace::query()->where('key', 'techwave')->first());
     }
 
-    private function recordDelivery(string $platform, string $account, string $messageId, string $status): void
+    private function metaWorkspace(?int $clientWorkspace): ?AutomationWorkspace
+    {
+        return $clientWorkspace === null
+            ? AutomationWorkspace::query()->where('key', 'techwave')->first()
+            : AutomationWorkspace::query()->where('key', 'like', 'client-setup-%')->findOrFail($clientWorkspace);
+    }
+
+    private function recordDelivery(int $workspaceId, string $platform, string $account, string $messageId, string $status): void
     {
         $previous = match ($status) {
             'sent', 'failed' => ['accepted'],
@@ -396,6 +426,7 @@ class AutomationController extends Controller
 
         $conversations = DB::table('automation_conversations')->select('automation_conversations.id')
             ->join('automation_channels', 'automation_channels.id', '=', 'automation_conversations.channel_id')
+            ->where('automation_channels.workspace_id', $workspaceId)
             ->where('automation_channels.platform', $platform)->where('automation_channels.external_id', $account);
 
         DB::table('automation_messages')->whereIn('conversation_id', $conversations)
@@ -403,13 +434,13 @@ class AutomationController extends Controller
             ->update(['status' => $status, 'updated_at' => now()]);
     }
 
-    private function storeMessage(string $platform, string $account, string $sender, string $externalId, string $body, ?string $voiceReference = null, ?string $displayName = null): void
+    private function storeMessage(int $workspaceId, string $platform, string $account, string $sender, string $externalId, string $body, ?string $voiceReference = null, ?string $displayName = null): void
     {
         if ($sender === '' || $externalId === '') {
             return;
         }
 
-        $channel = DB::table('automation_channels')->where('platform', $platform)->where('external_id', $account)
+        $channel = DB::table('automation_channels')->where('workspace_id', $workspaceId)->where('platform', $platform)->where('external_id', $account)
             ->where('current_connection', true)->first();
         if (! $channel) {
             return;

@@ -21,6 +21,11 @@ class KnowledgeEmbeddings
 
     private function apiKey(AutomationWorkspace $workspace): ?string
     {
+        if (str_starts_with($workspace->key, 'client-setup-')) {
+            return AutomationWorkspace::query()->where('key', 'techwave')->value('integration_settings')['knowledge_openai_key']
+                ?? config('automation.knowledge_openai_key');
+        }
+
         return $workspace->integration_settings['knowledge_openai_key']
             ?? ($workspace->company_id === null ? config('automation.knowledge_openai_key') : null);
     }

@@ -4,17 +4,23 @@ namespace App\Jobs;
 
 use App\Events\AutomationConversationChanged;
 use App\Models\AutomationWorkspace;
+use App\Models\ClientAutomationSetup;
+use App\Models\Order;
+use App\Services\Automation\ClientAutomation;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
 
 class ProcessAutomationMessage implements ShouldQueue
 {
     use Queueable;
 
     public int $tries = 3;
+
+    public int $timeout = 85;
 
     public array $backoff = [15, 60];
 
@@ -39,7 +45,7 @@ class ProcessAutomationMessage implements ShouldQueue
 
         $conversation = DB::table('automation_conversations')->find($message->conversation_id);
         $channel = DB::table('automation_channels')->find($conversation->channel_id);
-        if ($conversation->paused || ! $channel->enabled) {
+        if ($conversation->paused || ! $channel->enabled || ! $channel->current_connection) {
             return;
         }
 
@@ -59,9 +65,53 @@ class ProcessAutomationMessage implements ShouldQueue
             $payload['audio_url'] = route('automation.voice', $message->id);
         }
 
-        $result = Http::withToken($integration['n8n_token'])->withoutRedirecting()->timeout(40)
-            ->post($integration['n8n_url'], $payload)->throw();
-        if ($message->voice_reference !== null) {
+        $client = str_starts_with($workspace->key, 'client-setup-');
+        $setup = null;
+        $url = $integration['n8n_url'] ?? null;
+        $token = $integration['n8n_token'] ?? null;
+        if ($client) {
+            $automation = app(ClientAutomation::class);
+            $setup = ClientAutomationSetup::query()->find(substr($workspace->key, strlen('client-setup-')));
+            $order = $this->eligibleClientOrder($setup, $automation);
+            if (! $order || blank($message->body)) {
+                return;
+            }
+            $settings = $automation->settings();
+            [$url, $token] = $automation->workflow($order, $settings);
+            if (blank($url) || blank($token)) {
+                return;
+            }
+            $question = $message->body;
+            if ($message->voice_reference !== null) {
+                $audioPath = URL::temporarySignedRoute('automation.client.voice', now()->addMinutes(5), [
+                    'clientWorkspace' => $workspace->id,
+                    'message' => $message->id,
+                ], absolute: false);
+                $voice = Http::acceptJson()->withToken($token)->withoutRedirecting()->timeout(25)->post($url, [
+                    'event_id' => $payload['event_id'].'-transcribe',
+                    'event' => 'client.automation.transcribe',
+                    'setup_id' => $setup->id,
+                    'audio_url' => rtrim(config('app.url'), '/').$audioPath,
+                ])->throw()->json('transcript');
+
+                if (! is_string($voice) || blank($voice)) {
+                    (clone $messages)->where('id', $message->id)->update(['status' => 'no_reply', 'updated_at' => now()]);
+                    rescue(fn () => event(new AutomationConversationChanged($channel->workspace_id)));
+
+                    return;
+                }
+
+                $question = mb_substr(trim($voice), 0, 10000);
+                (clone $messages)->where('id', $message->id)->update(['body' => $question, 'updated_at' => now()]);
+                unset($payload['audio_url']);
+                $payload['message'] = $question;
+            }
+            $payload += ['event' => 'client.automation.message'] + $automation->payload($setup, $order, $settings, $workspace, $question);
+        }
+
+        $result = Http::withToken($token)->withoutRedirecting()->timeout($client ? 20 : 40)
+            ->post($url, $payload)->throw();
+        if (! $client && $message->voice_reference !== null) {
             $transcript = $result->json('transcript');
             if (is_string($transcript) && filled($transcript)) {
                 (clone $messages)->where('id', $message->id)->update([
@@ -81,7 +131,8 @@ class ProcessAutomationMessage implements ShouldQueue
             return;
         }
         if (DB::table('automation_conversations')->where('id', $conversation->id)->value('paused')
-            || ! DB::table('automation_channels')->where('id', $channel->id)->value('enabled')) {
+            || ! DB::table('automation_channels')->where('id', $channel->id)->where('current_connection', true)->value('enabled')
+            || ($client && ! $this->eligibleClientOrder($setup->fresh(), $automation))) {
             return;
         }
 
@@ -124,6 +175,22 @@ class ProcessAutomationMessage implements ShouldQueue
         } finally {
             rescue(fn () => event(new AutomationConversationChanged($channel->workspace_id)));
         }
+    }
+
+    private function eligibleClientOrder(?ClientAutomationSetup $setup, ClientAutomation $automation): ?Order
+    {
+        if (! $setup || $setup->paused) {
+            return null;
+        }
+
+        $order = Order::query()->with(['renewals', 'service', 'servicePlan.serviceOption'])->find($setup->order_id);
+        if (! $order || $order->service?->slug !== 'business-automation'
+            || ! in_array($order->servicePlan?->serviceOption?->slug, ClientAutomation::SERVICE_OPTIONS, true)
+            || ! $automation->entitled($order)) {
+            return null;
+        }
+
+        return $order;
     }
 
     public function failed(): void
