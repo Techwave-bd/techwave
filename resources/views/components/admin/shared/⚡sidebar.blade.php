@@ -666,7 +666,7 @@ new class extends Component {
         </div>
 
         <!-- Site Management -->
-        <div x-data="{ open: {{ request()->routeIs('admin.company-logos.*', 'admin.settings.*', 'admin.pages.*', 'admin.icons.*') ? 'true' : 'false' }} }" class="space-y-1">
+        <div x-data="{ open: {{ request()->routeIs('admin.company-logos.*', 'admin.settings.site-setting', 'admin.pages.*', 'admin.icons.*') ? 'true' : 'false' }} }" class="space-y-1">
             <button type="button" @click="open = !open"
                 class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900 cursor-pointer">
                 <div class="flex items-center gap-3">
@@ -697,13 +697,6 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Site Settings</span>
                 </a>
 
-                <a href="{{ route('admin.settings.storage') }}" wire:navigate
-                    wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
-                    class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
-                    <span class="material-symbols-outlined text-[20px]">cloud</span>
-                    <span class="font-manrope text-sm font-medium">Storage</span>
-                </a>
-
                 <a href="{{ route('admin.pages.home-settings') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -725,6 +718,49 @@ new class extends Component {
                     <span class="font-manrope text-sm font-medium">Services</span>
                 </a>
 
+                <a href="{{ route('admin.icons.material-icons') }}" wire:navigate
+                    wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                    class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
+                    <span class="material-symbols-outlined shrink-0 text-[20px]">insert_emoticon</span>
+                    <span class="font-manrope text-sm font-medium">Icons</span>
+                </a>
+            </div>
+        </div>
+
+        <!-- Setup and Configuration -->
+        <div x-data="{ open: {{ request()->routeIs('admin.settings.sitemap', 'admin.settings.storage', 'admin.settings.proposal-templates', 'admin.settings.invoice-templates') ? 'true' : 'false' }} }" class="space-y-1">
+            <button type="button" @click="open = !open"
+                class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900 cursor-pointer">
+                <div class="flex items-center gap-3">
+                    <span class="material-symbols-outlined shrink-0">tune</span>
+                    <span x-show="!sidebarCollapsed" class="font-manrope text-sm font-medium">
+                        Setup and Configuration
+                    </span>
+                </div>
+                <span x-show="!sidebarCollapsed"
+                    class="material-symbols-outlined text-lg transition-transform duration-200"
+                    :class="open ? 'rotate-180' : ''">
+                    expand_more
+                </span>
+            </button>
+
+            <div x-show="open && !sidebarCollapsed" x-collapse class="ml-4 space-y-1 border-l border-slate-200 pl-3">
+                @if (auth()->user()->role === \App\Enums\UserRole::ADMIN)
+                    <a href="{{ route('admin.settings.sitemap') }}" wire:navigate
+                        wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                        class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
+                        <span class="material-symbols-outlined text-[20px]">account_tree</span>
+                        <span class="font-manrope text-sm font-medium">Sitemap</span>
+                    </a>
+                @endif
+
+                <a href="{{ route('admin.settings.storage') }}" wire:navigate
+                    wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                    class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
+                    <span class="material-symbols-outlined text-[20px]">cloud</span>
+                    <span class="font-manrope text-sm font-medium">Storage</span>
+                </a>
+
                 <a href="{{ route('admin.settings.proposal-templates') }}" wire:navigate
                     wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
@@ -737,13 +773,6 @@ new class extends Component {
                     class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
                     <span class="material-symbols-outlined shrink-0 text-[20px]">receipt</span>
                     <span class="font-manrope text-sm font-medium">Invoice Template</span>
-                </a>
-
-                <a href="{{ route('admin.icons.material-icons') }}" wire:navigate
-                    wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
-                    class="flex items-center gap-3 rounded-xl px-4 py-2.5 text-slate-600 transition-all duration-150 hover:bg-slate-100 hover:text-slate-900">
-                    <span class="material-symbols-outlined shrink-0 text-[20px]">insert_emoticon</span>
-                    <span class="font-manrope text-sm font-medium">Icons</span>
                 </a>
             </div>
         </div>

@@ -367,6 +367,11 @@ new class extends Component {
                     </p>
 
                     <div class="flex flex-wrap items-center justify-center gap-4 sm:justify-end">
+                        <a href="{{ route('client.sitemap') }}" wire:navigate
+                            class="text-sm text-blue-100/55 transition hover:text-white">
+                            Sitemap
+                        </a>
+
                         <a href="{{ route('client.privacy-policy') }}"
                             class="text-sm text-blue-100/55 transition hover:text-white">
                             Privacy Policy

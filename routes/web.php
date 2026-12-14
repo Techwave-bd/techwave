@@ -22,6 +22,7 @@ use App\Http\Controllers\Shared\Invoices\PlanOrderInvoiceController;
 use App\Http\Controllers\Shared\Uploads\UploadController;
 use App\Http\Controllers\Shared\Invoices\WhmcsInvoiceController;
 use App\Models\User;
+use App\Services\SiteSitemap\SiteSitemap;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -190,6 +191,16 @@ Route::get('/products/{slug}/installer', [ProductDownloadController::class, 'ins
     ->middleware('auth')->name('client.products.installer');
 Route::livewire('/products/{slug}/plans/{plan}/purchase/{cycle}', 'pages::client.checkout.product')
     ->whereNumber('plan')->whereIn('cycle', ['monthly', 'yearly', 'one_time'])->name('client.products.purchase');
+
+Route::livewire('/sitemap', 'pages::client.sitemap.sitemap')->name('client.sitemap');
+
+Route::get('/sitemap.xml', function (SiteSitemap $sitemap) {
+    return response($sitemap->generate()['xml'], 200, ['Content-Type' => 'application/xml; charset=UTF-8']);
+})->name('sitemap');
+
+Route::get('/robots.txt', function () {
+    return response("User-agent: *\nDisallow:\n\nSitemap: ".route('sitemap')."\n", 200, ['Content-Type' => 'text/plain']);
+})->name('robots');
 
 /*
 |--------------------------------------------------------------------------
@@ -526,4 +537,7 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin,manager,
 
     Route::livewire('/automation/clients', 'pages::admin.automation.clients')->middleware('role:admin')->name('automation.clients');
     Route::livewire('/automation/customer-setups', 'pages::admin.automation.customer-setups')->middleware('role:admin')->name('automation.customer-setups');
+
+    // Sitemap management
+    Route::livewire('/sitemap', 'pages::admin.sitemap.sitemap')->middleware('role:admin')->name('settings.sitemap');
 });
