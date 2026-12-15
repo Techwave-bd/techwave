@@ -535,9 +535,12 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin,manager,
     Route::livewire('/automation/integration', 'pages::admin.automation.integration')->name('automation.integration');
     Route::livewire('/automation/api-reference', 'pages::admin.automation.api')->name('automation.api');
 
-    Route::livewire('/automation/clients', 'pages::admin.automation.clients')->middleware('role:admin')->name('automation.clients');
-    Route::livewire('/automation/customer-setups', 'pages::admin.automation.customer-setups')->middleware('role:admin')->name('automation.customer-setups');
+    Route::livewire('/automation/clients', 'pages::admin.automation.clients')->name('automation.clients');
+    Route::livewire('/automation/customer-setups', 'pages::admin.automation.customer-setups')->name('automation.customer-setups');
 
     // Sitemap management
-    Route::livewire('/sitemap', 'pages::admin.sitemap.sitemap')->middleware('role:admin')->name('settings.sitemap');
+    Route::livewire('/sitemap', 'pages::admin.sitemap.sitemap')->name('settings.sitemap');
+
+    // Meta Pixel & Tag Manager management
+    Route::livewire('/tracking', 'pages::admin.settings.tracking')->name('settings.tracking');
 });

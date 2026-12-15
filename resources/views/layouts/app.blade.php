@@ -26,9 +26,61 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 
     @stack('styles')
+
+    <!-- Get tracking settings -->
+    @php
+    $tracking = \App\Models\SiteSetting::current();
+
+    $gtm = $tracking->gtm_enabled ? $tracking->gtm_id : null;
+    $pixel = $tracking->pixel_enabled ? $tracking->pixel_id : null;
+    @endphp
+
+    <!-- Google Tag Manager -->
+    @if ($gtm)
+    <script async src="https://www.googletagmanager.com/gtm.js?id={{ $gtm }}"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+
+        function gtag() {
+            dataLayer.push(arguments);
+        }
+        gtag('js', new Date());
+    </script>
+    @endif
+
+
+    <!-- Meta Pixel code -->
+    @if ($pixel)
+    <script>
+        if (!window.fbq) {
+            const queue = window.fbq = window._fbq = function() {
+                queue.callMethod ? queue.callMethod.apply(queue, arguments) : queue.queue.push(arguments);
+            };
+            queue.push = queue;
+            queue.loaded = true;
+            queue.version = '2.0';
+            queue.queue = [];
+            const script = document.createElement('script');
+            script.async = true;
+            script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+            document.head.appendChild(script);
+        }
+        window.fbq('init', @js($pixel));
+    </script>
+    @endif
 </head>
 
 <body>
+
+    @if ($pixel)
+    {{-- Livewire replaces the body on navigation. Send a page view without reloading the SDK. --}}
+    <script>
+        window.fbq('trackSingle', @js($pixel), 'PageView');
+    </script>
+    <noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id={{ $pixel }}&amp;ev=PageView&amp;noscript=1"></noscript>
+    @endif
+
+
     {{-- Toast Notifications --}}
     <livewire:shared.font-toast-notification />
 
