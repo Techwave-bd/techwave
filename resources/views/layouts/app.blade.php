@@ -29,55 +29,115 @@
 
     <!-- Get tracking settings -->
     @php
-    $tracking = \App\Models\SiteSetting::current();
+        $tracking = \App\Models\TrackingSetting::current();
 
-    $gtm = $tracking->gtm_enabled ? $tracking->gtm_id : null;
-    $pixel = $tracking->pixel_enabled ? $tracking->pixel_id : null;
+        $gtm = $tracking->gtm_enabled ? $tracking->gtm_id : null;
+        $pixel = $tracking->pixel_enabled ? $tracking->pixel_id : null;
+        $analytics = $tracking->analytics_enabled ? $tracking->analytics_id : null;
+        $clarity = $tracking->clarity_enabled ? $tracking->clarity_id : null;
+        $capiUrl =
+            $tracking->capi_enabled && $tracking->pixel_id && $tracking->getRawOriginal('capi_token')
+                ? \Illuminate\Support\Facades\URL::temporarySignedRoute('tracking.meta', now()->addMinutes(30), [
+                    'page' => request()->getPathInfo(),
+                ])
+                : null;
     @endphp
 
     <!-- Google Tag Manager -->
     @if ($gtm)
-    <script async src="https://www.googletagmanager.com/gtm.js?id={{ $gtm }}"></script>
-    <script>
-        window.dataLayer = window.dataLayer || [];
-
-        function gtag() {
-            dataLayer.push(arguments);
-        }
-        gtag('js', new Date());
-    </script>
+        <script async src="https://www.googletagmanager.com/gtm.js?id={{ $gtm }}"></script>
     @endif
 
+    <!-- Google Analytics -->
+    @if ($analytics)
+        <script async src="https://www.googletagmanager.com/gtag/js?id={{ $analytics }}"></script>
+    @endif
+    @if ($gtm || $analytics)
+        <script data-measurement-id="{{ $analytics }}">
+            window.dataLayer = window.dataLayer || [];
+
+            function gtag() {
+                dataLayer.push(arguments);
+            }
+            gtag('js', new Date());
+            if (document.currentScript.dataset.measurementId) {
+                gtag('config', document.currentScript.dataset.measurementId);
+            }
+        </script>
+    @endif
+
+    <!-- Microsoft Clarity -->
+    @if ($clarity)
+        <script type="text/javascript" data-project-id="{{ $clarity }}">
+            (function(c, l, a, r, i, t, y) {
+                c[a] = c[a] || function() {
+                    (c[a].q = c[a].q || []).push(arguments)
+                };
+                t = l.createElement(r);
+                t.async = 1;
+                t.src = "https://www.clarity.ms/tag/" + i;
+                y = l.getElementsByTagName(r)[0];
+                y.parentNode.insertBefore(t, y);
+            })(window, document, "clarity", "script", document.currentScript.dataset.projectId);
+        </script>
+    @endif
 
     <!-- Meta Pixel code -->
     @if ($pixel)
-    <script>
-        if (!window.fbq) {
-            const queue = window.fbq = window._fbq = function() {
-                queue.callMethod ? queue.callMethod.apply(queue, arguments) : queue.queue.push(arguments);
-            };
-            queue.push = queue;
-            queue.loaded = true;
-            queue.version = '2.0';
-            queue.queue = [];
-            const script = document.createElement('script');
-            script.async = true;
-            script.src = 'https://connect.facebook.net/en_US/fbevents.js';
-            document.head.appendChild(script);
-        }
-        window.fbq('init', @js($pixel));
-    </script>
+        <script data-pixel-id="{{ $pixel }}">
+            if (!window.fbq) {
+                const queue = window.fbq = window._fbq = function() {
+                    queue.callMethod ? queue.callMethod.apply(queue, arguments) : queue.queue.push(arguments);
+                };
+                queue.push = queue;
+                queue.loaded = true;
+                queue.version = '2.0';
+                queue.queue = [];
+                const script = document.createElement('script');
+                script.async = true;
+                script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+                document.head.appendChild(script);
+            }
+            window.fbq('init', document.currentScript.dataset.pixelId);
+        </script>
     @endif
 </head>
 
 <body>
 
+    @if ($pixel || $capiUrl)
+        {{-- The body runs on each Livewire visit. Both Meta transports share one PageView ID. --}}
+        <script data-pixel-id="{{ $pixel }}" data-capi-url="{{ $capiUrl }}"
+            data-event-id="{{ \Illuminate\Support\Str::uuid() }}">
+            (() => {
+                const {
+                    pixelId,
+                    capiUrl,
+                    eventId: fallbackId
+                } = document.currentScript.dataset;
+                const eventId = window.crypto?.randomUUID?.() ?? fallbackId;
+                if (capiUrl) fetch(capiUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                    },
+                    body: JSON.stringify({
+                        event_id: eventId
+                    }),
+                    keepalive: true,
+                    referrerPolicy: 'origin',
+                }).catch(() => {});
+                if (pixelId) window.fbq('trackSingle', pixelId, 'PageView', {}, {
+                    eventID: eventId
+                });
+            })();
+        </script>
+    @endif
     @if ($pixel)
-    {{-- Livewire replaces the body on navigation. Send a page view without reloading the SDK. --}}
-    <script>
-        window.fbq('trackSingle', @js($pixel), 'PageView');
-    </script>
-    <noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id={{ $pixel }}&amp;ev=PageView&amp;noscript=1"></noscript>
+        <noscript><img height="1" width="1" style="display:none" alt=""
+                src="https://www.facebook.com/tr?id={{ $pixel }}&amp;ev=PageView&amp;noscript=1"></noscript>
     @endif
 
 

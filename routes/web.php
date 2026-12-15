@@ -17,6 +17,7 @@ use App\Http\Controllers\Client\Subscriptions\SubscriptionInvoiceController;
 use App\Http\Controllers\Client\TempMail\TempMailAttachmentController;
 use App\Http\Controllers\Client\QrCode\VcardQrImageController;
 use App\Http\Controllers\Client\Whmcs\WhmcsSsoController;
+use App\Http\Controllers\MetaPageViewController;
 use App\Http\Controllers\NetworkLicenses\NetworkLicenseController;
 use App\Http\Controllers\Shared\Invoices\PlanOrderInvoiceController;
 use App\Http\Controllers\Shared\Uploads\UploadController;
@@ -194,13 +195,18 @@ Route::livewire('/products/{slug}/plans/{plan}/purchase/{cycle}', 'pages::client
 
 Route::livewire('/sitemap', 'pages::client.sitemap.sitemap')->name('client.sitemap');
 
+// sitemap.xml
 Route::get('/sitemap.xml', function (SiteSitemap $sitemap) {
     return response($sitemap->generate()['xml'], 200, ['Content-Type' => 'application/xml; charset=UTF-8']);
 })->name('sitemap');
 
+// robots.txt
 Route::get('/robots.txt', function () {
     return response("User-agent: *\nDisallow:\n\nSitemap: ".route('sitemap')."\n", 200, ['Content-Type' => 'text/plain']);
 })->name('robots');
+
+// meta page view tracking for facebook pixel and conversion api
+Route::post('/tracking/meta/page-view', MetaPageViewController::class)->middleware(['signed', 'throttle:60,1'])->name('tracking.meta');
 
 /*
 |--------------------------------------------------------------------------

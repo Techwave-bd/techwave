@@ -9,10 +9,6 @@ use Illuminate\Validation\ValidationException;
 
 #[Fillable([
     'site_name',
-    'gtm_id',
-    'gtm_enabled',
-    'pixel_id',
-    'pixel_enabled',
     'logo',
     'favicon',
     'email',
@@ -112,8 +108,6 @@ class SiteSetting extends Model
     {
         return [
             'live_tv_enabled' => 'boolean',
-            'gtm_enabled' => 'boolean',
-            'pixel_enabled' => 'boolean',
             'bkash_enabled' => 'boolean',
             'sslcommerz_enabled' => 'boolean',
             'sslcommerz_sandbox' => 'boolean',
