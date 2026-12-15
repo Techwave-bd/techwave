@@ -61,7 +61,7 @@
         class="fixed inset-0 bg-black/40 z-40 lg:hidden"></div>
 
     <!-- Main Wrapper -->
-    <div :class="sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-64'"
+    <div :class="sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'"
         class="flex flex-col min-h-screen transition-all duration-300">
 
         <!-- Topbar -->
