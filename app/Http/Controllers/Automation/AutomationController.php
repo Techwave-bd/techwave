@@ -6,22 +6,23 @@ use App\Events\AutomationConversationChanged;
 use App\Http\Controllers\Controller;
 use App\Jobs\FetchMessengerProfile;
 use App\Jobs\ProcessAutomationMessage;
-use App\Services\Knowledge\KnowledgeEmbeddings;
 use App\Models\AutomationWorkspace;
-use App\Models\Product;
-use App\Models\Service;
+use App\Models\ClientAutomationSetup;
+use App\Services\Automation\ClientAutomation;
+use App\Services\Automation\SetupContextToken;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 
 class AutomationController extends Controller
 {
-    public function verify(Request $request, ?int $clientWorkspace = null)
+    public function verify(Request $request, ?int $clientWorkspace = null, string $clientPlatform = 'messenger')
     {
-        $token = $this->metaWorkspace($clientWorkspace)?->integration_settings['meta_verify_token']
-            ?? ($clientWorkspace === null ? ($this->integration()['meta_verify_token'] ?? null) : null);
+        $workspace = $this->metaWorkspace($clientWorkspace);
+        $settings = $clientWorkspace === null ? $this->integration() : ($workspace?->integration_settings ?? []);
+        $meta = $clientPlatform === 'whatsapp' ? ($settings['whatsapp_meta'] ?? []) : $settings;
+        $token = $meta['meta_verify_token'] ?? null;
 
         $mode = $request->query('hub_mode') ?? $request->query('hub.mode');
         $provided = $request->query('hub_verify_token') ?? $request->query('hub.verify_token');
@@ -35,12 +36,12 @@ class AutomationController extends Controller
         return response((string) ($request->query('hub_challenge') ?? $request->query('hub.challenge')), 200, ['Content-Type' => 'text/plain']);
     }
 
-    public function receive(Request $request, ?int $clientWorkspace = null)
+    public function receive(Request $request, ?int $clientWorkspace = null, string $clientPlatform = 'messenger')
     {
         $workspace = $this->metaWorkspace($clientWorkspace);
-        $secret = $clientWorkspace === null
-            ? ($this->integration()['meta_app_secret'] ?? null)
-            : ($workspace?->integration_settings['meta_app_secret'] ?? null);
+        $settings = $clientWorkspace === null ? $this->integration() : ($workspace?->integration_settings ?? []);
+        $meta = $clientPlatform === 'whatsapp' ? ($settings['whatsapp_meta'] ?? []) : $settings;
+        $secret = $meta['meta_app_secret'] ?? null;
         abort_unless(is_string($secret) && $secret !== ''
             && hash_equals(
                 'sha256=' . hash_hmac('sha256', $request->getContent(), $secret),
@@ -48,8 +49,16 @@ class AutomationController extends Controller
             ), 403);
 
         abort_unless($workspace, 404);
-        if ($clientWorkspace !== null && $request->input('object') !== 'page') {
-            return response('EVENT_RECEIVED');
+        if ($clientWorkspace !== null) {
+            $object = $request->input('object');
+            $sharedWhatsAppApp = $clientPlatform !== 'whatsapp'
+                && ($settings['whatsapp_meta']['meta_app_secret'] ?? null) === $secret;
+
+            if ($clientPlatform === 'whatsapp' ? $object !== 'whatsapp_business_account'
+                : ($object !== 'page' && ! ($object === 'whatsapp_business_account' && $sharedWhatsAppApp))
+            ) {
+                return response('EVENT_RECEIVED');
+            }
         }
 
         foreach ($request->input('entry', []) as $entry) {
@@ -99,48 +108,34 @@ class AutomationController extends Controller
         return response('EVENT_RECEIVED');
     }
 
-    public function manifest(Request $request)
+    public function setupContext(Request $request, int $setup, ClientAutomation $automation)
     {
-        $workspace = $this->workspace($request);
-        $sources = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-            ->where('enabled', true)->get(['id', 'title', 'url', 'filename', 'revision', 'status', 'indexing_driver', 'updated_at'])
-            ->map(fn($source) => (array) $source + [
-                'download_url' => $source->filename ? route('automation.download', $source->id) : null,
-                'indexing_url' => route('automation.indexing', $source->id),
-            ]);
+        abort_unless(SetupContextToken::valid($setup, $request->bearerToken()), 401);
+        $client = ClientAutomationSetup::with(['order.renewals', 'order.service', 'order.servicePlan.serviceOption'])->findOrFail($setup);
+        $order = $client->order;
+        abort_unless($order?->service?->slug === 'business-automation'
+            && in_array($order->servicePlan?->serviceOption?->slug, ClientAutomation::SERVICE_OPTIONS, true), 404);
+        $workspace = AutomationWorkspace::where('key', 'client-setup-' . $setup)->first();
+        $sources = $workspace?->sources()->get(['id', 'enabled', 'status', 'indexing_driver', 'indexed_revision']) ?? collect();
 
-        return response()->json([
-            'workspace_id' => $workspace->id,
-            'instructions' => $workspace->instructions,
-            'fallback' => $workspace->fallback,
-            'sources' => $sources,
-            'services' => Service::query()->where('is_active', true)->get(['id', 'slug', 'card_title', 'short_description'])
-                ->each(fn($service) => $service->url = route('client.services.details', $service->slug)),
-            'products' => Product::query()->where('is_published', true)->get(['id', 'slug', 'name'])
-                ->each(fn($product) => $product->url = route('client.products.show', $product->slug)),
+        return response()->json($automation->context($client, $order, $automation->settings(), $workspace) + [
+            'subscription_active' => $automation->entitled($order),
+            'paused' => $client->paused,
+            'knowledge' => $automation->knowledgeStatus($workspace, $sources),
+            'sources' => $sources->map(fn($source) => $source->only(['id', 'enabled', 'status', 'indexed_revision'])),
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function download(Request $request, int $source)
+    public function adminVoice(int $message)
     {
-        $workspace = $this->workspace($request);
-        $document = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-            ->where('enabled', true)->whereNotNull('path')->find($source);
-        abort_unless($document, 404);
+        $workspace = AutomationWorkspace::where('key', 'techwave')->firstOrFail();
 
-        return Storage::disk('automation_private')->download($document->path, $document->filename, [
-            'Cache-Control' => 'private, no-store',
-        ]);
-    }
-
-    public function voice(Request $request, int $message)
-    {
-        return $this->downloadVoice($this->workspace($request), $message);
+        return $this->downloadVoice($workspace, $message);
     }
 
     public function clientVoice(int $clientWorkspace, int $message)
     {
-        return $this->downloadVoice($this->metaWorkspace($clientWorkspace), $message, true);
+        return $this->downloadVoice($this->metaWorkspace($clientWorkspace), $message, client: true);
     }
 
     private function downloadVoice(AutomationWorkspace $workspace, int $message, bool $client = false)
@@ -151,25 +146,33 @@ class AutomationController extends Controller
             ->where('channels.workspace_id', $workspace->id)
             ->where('messages.id', $message)->where('messages.direction', 'incoming')
             ->whereNotNull('messages.voice_reference')
-            ->when($client, fn($query) => $query->where('channels.enabled', true)
-                ->where('channels.current_connection', true)->where('channels.platform', 'messenger')
-                ->where('conversations.paused', false))
+            ->where('channels.enabled', true)
+            ->where('channels.current_connection', true)
+            ->where('conversations.paused', false)
             ->first(['messages.voice_reference', 'channels.platform', 'channels.external_id', 'channels.access_token']);
         abort_unless($voice, 404);
 
+        if ($client) {
+            $automation = app(ClientAutomation::class);
+            $setup = ClientAutomationSetup::find(substr($workspace->key, strlen('client-setup-')));
+            $order = $automation->eligibleOrder($setup);
+            abort_unless($order && $automation->allows($order, $automation->settings(), $voice->platform, true), 403);
+        }
+
         $url = decrypt($voice->voice_reference);
-        $client = Http::withoutRedirecting()->connectTimeout(4)->timeout(12);
+        $http = Http::withoutRedirecting()->connectTimeout(4)->timeout(12);
         try {
             if ($voice->platform === 'whatsapp') {
-                $client->withToken(decrypt($voice->access_token));
-                $version = AutomationWorkspace::integration($workspace)['meta_version'];
-                $metadata = $client->get('https://graph.facebook.com/' . $version . '/' . $url, [
+                $http->withToken(decrypt($voice->access_token));
+                $integration = AutomationWorkspace::integration($workspace);
+                $version = $client ? $integration['whatsapp_meta']['meta_version'] : $integration['meta_version'];
+                $metadata = $http->get('https://graph.facebook.com/' . $version . '/' . $url, [
                     'phone_number_id' => $voice->external_id,
                 ]);
                 $url = $metadata->successful() ? $metadata->json('url') : null;
             }
             abort_unless(is_string($url) && $this->isMetaMediaUrl($url), 502, 'Meta audio URL unavailable.');
-            $media = $client->withOptions(['stream' => true, 'read_timeout' => 5])->get($url);
+            $media = $http->withOptions(['stream' => true, 'read_timeout' => 5])->get($url);
         } catch (\Illuminate\Http\Client\ConnectionException) {
             abort(502, 'Unable to fetch audio from Meta.');
         }
@@ -224,182 +227,6 @@ class AutomationController extends Controller
             && (str_ends_with($host, '.fbcdn.net') || str_ends_with($host, '.fbsbx.com'));
     }
 
-    public function indexing(Request $request, int $source)
-    {
-        $workspace = $this->workspace($request);
-        $data = $request->validate(['revision' => 'required|uuid', 'status' => 'required|in:processing,indexed,failed']);
-        $sourceQuery = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-            ->where('enabled', true)->where('indexing_driver', 'external')
-            ->where('revision', $data['revision'])->where('id', $source);
-        abort_unless($sourceQuery->exists(), 409);
-        $sourceQuery->update(['status' => $data['status']]);
-
-        return response()->noContent();
-    }
-
-    public function ingestKnowledge(Request $request)
-    {
-        $workspace = $this->knowledgeWorkspace($request);
-        $data = $request->validate([
-            'source_id' => 'required|integer|min:1',
-            'source_revision' => 'required|uuid',
-            'chunks' => 'required|array|list|max:100',
-            'chunks.*' => 'required|array:chunk_index,text,metadata,embedding',
-            'chunks.*.chunk_index' => 'required|integer|min:0|max:2147483647|distinct',
-            'chunks.*.text' => 'required|string|max:12000',
-            'chunks.*.metadata' => 'sometimes|array|max:30',
-            'chunks.*.embedding' => $this->embeddingRules(),
-        ]);
-
-        DB::transaction(function () use ($workspace, $data): void {
-            $source = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-                ->where('enabled', true)->where('id', $data['source_id']);
-            $current = (clone $source)->lockForUpdate()->first();
-            abort_unless($current, 404);
-            abort_unless($current->indexing_driver === 'external', 409, 'This source is indexed by Laravel.');
-            abort_unless(strtolower($current->revision) === strtolower($data['source_revision']), 409, 'Source revision has changed.');
-
-            $knowledge = DB::connection('knowledge');
-            $knowledge->transaction(function () use ($knowledge, $workspace, $current, $data): void {
-                $knowledge->table('knowledge.chunks')->where('workspace_id', $workspace->id)
-                    ->where('source_id', $current->id)->delete();
-
-                $knowledge->table('knowledge.chunks')->insert(array_map(
-                    fn(array $chunk) => [
-                        'workspace_id' => $workspace->id,
-                        'source_id' => $current->id,
-                        'source_revision' => $current->revision,
-                        'chunk_index' => $chunk['chunk_index'],
-                        'content' => $chunk['text'],
-                        'metadata' => json_encode((object) ($chunk['metadata'] ?? []), JSON_THROW_ON_ERROR),
-                        'embedding' => $this->vector($chunk['embedding']),
-                    ],
-                    $data['chunks'],
-                ));
-            });
-
-            $source->update(['status' => 'indexed']);
-        });
-
-        return response()->json(['status' => 'indexed', 'chunks' => count($data['chunks'])]);
-    }
-
-    public function searchKnowledge(Request $request)
-    {
-        $workspace = $this->knowledgeWorkspace($request);
-        $data = $request->validate([
-            'query' => 'required|string|max:4000',
-            'embedding' => ['sometimes', ...$this->embeddingRules()],
-            'source_id' => 'sometimes|integer|min:1',
-            'source_revision' => 'sometimes|uuid',
-            'limit' => 'sometimes|integer|min:1|max:30',
-        ]);
-
-        $local = ! isset($data['embedding']);
-        $embeddings = app(KnowledgeEmbeddings::class);
-        if ($local) {
-            try {
-                $data['embedding'] = $embeddings->embed([$data['query']], $workspace)[0];
-            } catch (\RuntimeException $exception) {
-                report($exception);
-                abort(503, 'Knowledge embedding is temporarily unavailable.');
-            }
-        }
-
-        $matches = DB::transaction(function () use ($workspace, $data, $local, $embeddings) {
-            $revisionColumn = $local ? 'indexed_revision' : 'revision';
-            $sources = DB::table('automation_sources')->where('workspace_id', $workspace->id)
-                ->where('enabled', true)->where('indexing_driver', $local ? 'laravel' : 'external');
-            if ($local) {
-                $sources->whereNotNull($revisionColumn);
-            } else {
-                $sources->where('status', 'indexed');
-            }
-            if (isset($data['source_id'])) {
-                $sources->where('id', $data['source_id']);
-            }
-            if (isset($data['source_revision'])) {
-                $sources->where($revisionColumn, strtolower($data['source_revision']));
-            }
-            $current = $sources->sharedLock()->get(['id', $revisionColumn . ' as revision']);
-            if ($current->isEmpty()) {
-                return [];
-            }
-
-            return DB::connection('knowledge')->table('knowledge.chunks')
-                ->where('workspace_id', $workspace->id)
-                ->when($local, fn($query) => $query->whereRaw("metadata->>'embedding_model' = ?", [$embeddings->model()]))
-                ->whereRaw('vector_dims(embedding) = ?', [count($data['embedding'])])
-                ->where(function ($query) use ($current): void {
-                    foreach ($current as $source) {
-                        $query->orWhere(fn($pair) => $pair
-                            ->where('source_id', $source->id)->where('source_revision', $source->revision));
-                    }
-                })
-                ->select(['source_id', 'source_revision', 'chunk_index', 'content as text', 'metadata'])
-                ->selectRaw('1 - (embedding <=> CAST(? AS vector)) AS similarity', [$this->vector($data['embedding'])])
-                ->orderByDesc('similarity')->orderBy('source_id')->orderBy('chunk_index')
-                ->limit($data['limit'] ?? 5)->get()->map(function ($chunk) {
-                    $chunk->metadata = json_decode($chunk->metadata, false, 512, JSON_THROW_ON_ERROR);
-                    $chunk->similarity = (float) $chunk->similarity;
-
-                    return $chunk;
-                });
-        });
-
-        return response()->json(['matches' => $matches])->header('Cache-Control', 'private, no-store');
-    }
-
-    private function knowledgeWorkspace(Request $request): AutomationWorkspace
-    {
-        $workspace = $this->workspace($request);
-        $data = $request->validate(['workspace_id' => 'required|integer|min:1']);
-        abort_unless((int) $data['workspace_id'] === (int) $workspace->id, 403);
-
-        return $workspace;
-    }
-
-    private function embeddingRules(): array
-    {
-        return [
-            'bail',
-            'required',
-            'array',
-            'list',
-            'size:' . config('automation.knowledge_dimensions'),
-            function (string $attribute, array $values, \Closure $fail): void {
-                $hasSignal = false;
-                foreach ($values as $value) {
-                    if ((! is_int($value) && ! is_float($value)) || ! is_finite($value) || abs($value) > 1e15) {
-                        $fail('The :attribute must contain finite JSON numbers within ±1e15.');
-
-                        return;
-                    }
-                    $hasSignal = $hasSignal || abs($value) >= 1e-15;
-                }
-                if (! $hasSignal) {
-                    $fail('The :attribute must have a nonzero magnitude.');
-                }
-            },
-        ];
-    }
-
-    private function vector(array $embedding): string
-    {
-        return json_encode($embedding, JSON_THROW_ON_ERROR);
-    }
-
-    private function workspace(Request $request): AutomationWorkspace
-    {
-        $workspace = AutomationWorkspace::query()->where('key', 'techwave')->first();
-        $token = AutomationWorkspace::integration($workspace)['api_token'] ?? null;
-        abort_unless(is_string($token) && $token !== '' && hash_equals($token, (string) $request->bearerToken()), 401);
-
-        abort_unless($workspace, 404);
-
-        return $workspace;
-    }
-
     private function integration(): array
     {
         return AutomationWorkspace::integration(AutomationWorkspace::query()->where('key', 'techwave')->first());
@@ -431,7 +258,7 @@ class AutomationController extends Controller
 
         DB::table('automation_messages')->whereIn('conversation_id', $conversations)
             ->where('direction', 'outgoing')->where('external_id', $messageId)->whereIn('status', $previous)
-            ->update(['status' => $status, 'updated_at' => now()]);
+            ->update(['status' => $status, 'failure_reason' => $status === 'failed' ? 'Delivery failed after Meta accepted the reply.' : null, 'updated_at' => now()]);
     }
 
     private function storeMessage(int $workspaceId, string $platform, string $account, string $sender, string $externalId, string $body, ?string $voiceReference = null, ?string $displayName = null): void

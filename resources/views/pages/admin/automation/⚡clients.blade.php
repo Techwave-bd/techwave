@@ -2,6 +2,7 @@
 
 use App\Models\AutomationWorkspace;
 use App\Models\ServicePlan;
+use App\Services\Automation\ClientAutomation;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Layout;
@@ -25,6 +26,14 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
 
     public array $planInstructions = [];
 
+    public array $planFeatures = [];
+
+    public array $planFallbacks = [];
+
+    public string $corePrompt = '';
+
+    public $minimumSimilarity = ClientAutomation::DEFAULT_SIMILARITY;
+
     private function plans(): Collection
     {
         return ServicePlan::query()->whereHas('serviceOption', fn($option) => $option->whereIn('slug', array_keys(self::SERVICES))->whereHas('service', fn($service) => $service->where('slug', 'business-automation')))->with('serviceOption:id,slug')->orderBy('sort_order')->orderBy('id')->get();
@@ -42,13 +51,28 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
         $this->workflows = $settings['client_workflows'] ?? [];
         $this->defaultWebhookUrl = $settings['client_n8n_url'] ?? '';
         $this->serviceSettings = $settings['client_service_settings'] ?? [];
-        $this->planInstructions = array_intersect_key($settings['client_plan_instructions'] ?? [], $this->plans()->keyBy('id')->all());
+        $plans = $this->plans();
+        $this->planInstructions = array_intersect_key($settings['client_plan_instructions'] ?? [], $plans->keyBy('id')->all());
+        $this->corePrompt = $settings['client_core_prompt'] ?? ClientAutomation::DEFAULT_PROMPT;
+        $this->minimumSimilarity = $settings['client_minimum_similarity'] ?? ClientAutomation::DEFAULT_SIMILARITY;
+        foreach ($plans as $plan) {
+            $this->planFallbacks[$plan->id] = $settings['client_plan_fallbacks'][$plan->id] ?? [];
+            $this->planFeatures[$plan->id] = ($settings['client_plan_features'][$plan->id] ?? []) + ClientAutomation::DEFAULT_FEATURES;
+        }
     }
 
     public function saveWorkflows(): void
     {
         $serviceKeys = implode(',', array_keys(self::SERVICES));
         $rules = [
+            'corePrompt' => 'required|string|max:8000',
+            'minimumSimilarity' => 'required|numeric|between:0,1',
+            'planFallbacks' => 'array',
+            'planFallbacks.*' => 'array:' . implode(',', array_keys(ClientAutomation::DEFAULT_FEATURES)),
+            'planFallbacks.*.*' => 'nullable|string|max:300',
+            'planFeatures' => 'array',
+            'planFeatures.*' => 'array:' . implode(',', array_keys(ClientAutomation::DEFAULT_FEATURES)),
+            'planFeatures.*.*' => 'boolean',
             'defaultWebhookUrl' => 'nullable|url:https|max:2048',
             'webhookToken' => ['nullable', 'string', 'max:4096', 'regex:/^\S+$/D'],
             'workflows' => 'array:' . $serviceKeys,
@@ -63,9 +87,20 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
         $plans = $this->plans();
         $rules['planInstructions'] = ['array', 'max:' . $plans->count()];
         $rules['planInstructions.*'] = 'nullable|string|max:8000';
+        foreach ($plans as $plan) {
+            $rules['planFeatures.' . $plan->id] = 'required|array|required_array_keys:' . implode(',', array_keys(ClientAutomation::DEFAULT_FEATURES));
+        }
         $data = $this->validate($rules);
         $planInstructions = array_intersect_key($data['planInstructions'], $plans->keyBy('id')->all());
         $settings = [
+            'client_core_prompt' => trim($data['corePrompt']),
+            'client_minimum_similarity' => (float) $data['minimumSimilarity'],
+            'client_plan_fallbacks' => collect($data['planFallbacks'] ?? [])
+                ->only($plans->pluck('id')->all())
+                ->map(fn($values) => array_filter($values, fn($text) => filled($text)))
+                ->filter()
+                ->all(),
+            'client_plan_features' => array_intersect_key($data['planFeatures'], $plans->keyBy('id')->all()),
             'client_n8n_url' => $data['defaultWebhookUrl'] ?? null,
             'client_workflows' => array_filter($data['workflows'], fn($url) => filled($url)),
             'client_service_settings' => $data['serviceSettings'],
@@ -82,7 +117,17 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
             $current->save();
         });
         $this->reset('webhookToken');
+        $this->dispatch('automation-credentials-saved');
         $this->dispatch('toast', message: 'Client workflows saved.', type: 'success');
+    }
+
+    public function revealIntegrationSecret(string $key): ?string
+    {
+        abort_unless($key === 'client_n8n_token', 404);
+
+        $token = AutomationWorkspace::techwave()->integration_settings['client_n8n_token'] ?? null;
+
+        return filled($token) ? $token : null;
     }
 
     public function with(): array
@@ -90,6 +135,7 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
         return [
             'services' => self::SERVICES,
             'plansByService' => $this->plans()->groupBy('serviceOption.slug'),
+            'permissionLabels' => ['messenger' => 'Messenger', 'whatsapp' => 'WhatsApp', 'voice' => 'Voice messages', 'order_collection' => 'Order collection', 'appointment_booking' => 'Appointment booking', 'crm_integration' => 'CRM integration'],
             'hasSavedToken' => filled(AutomationWorkspace::techwave()->integration_settings['client_n8n_token'] ?? null),
         ];
     }
@@ -131,8 +177,7 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
                 Connection settings
             </h2>
             <p class="mt-1 mb-6 text-body-sm font-body-sm text-secondary">
-                These credentials connect every client setup to your n8n instance. Service-level webhooks override the
-                default URL.
+                A dedicated customer workflow takes priority over the service override and this default URL.
             </p>
 
             <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -156,12 +201,13 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
                             </button>
                             <span id="client-default-webhook-help" role="tooltip"
                                 class="pointer-events-none absolute left-1/2 top-full z-10 mt-2 w-56 -translate-x-1/2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-normal text-white opacity-0 shadow-lg transition-opacity group-hover/help:opacity-100 group-focus-within/help:opacity-100">
-                                Used when a service has no webhook override.
+                                Use the published Production URL for client previews and live replies. Dedicated
+                                workflows and service overrides take priority.
                             </span>
                         </span>
                     </div>
                     <input id="client-default-webhook" type="url" wire:model="defaultWebhookUrl"
-                        placeholder="https://n8n.example.com/webhook/client-automation" class="{{ $fieldClass }}">
+                        placeholder="https://n8n.example.com/webhook/techwave-replies-v2" class="{{ $fieldClass }}">
                     @error('defaultWebhookUrl')
                         <p class="text-sm text-red-500">{{ $message }}</p>
                     @enderror
@@ -191,17 +237,44 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
                             </span>
                         </span>
                     </div>
-                    <input id="client-webhook-token" type="password" wire:model="webhookToken"
-                        autocomplete="new-password"
-                        placeholder="{{ $hasSavedToken ? 'Enter a replacement token' : 'Paste the shared n8n token' }}"
-                        class="{{ $fieldClass }}">
-                    @error('webhookToken')
-                        <p class="text-sm text-red-500">{{ $message }}</p>
-                    @enderror
+                    <x-automation.secret-field id="client-webhook-token" label="Client n8n bearer token"
+                        model="webhookToken" secret-key="client_n8n_token" :saved="$hasSavedToken"
+                        placeholder="Paste the shared n8n token" />
                 </div>
             </div>
         </section>
 
+        <section class="space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+            <h2 class="flex items-center gap-2 text-h3 font-h2 text-on-surface">
+                <span class="material-symbols-outlined text-primary" aria-hidden="true">psychology</span>
+                Client reply defaults
+            </h2>
+            <div class="space-y-2">
+                <label for="client-core" class="{{ $labelClass }}">Core system prompt</label>
+                <textarea id="client-core" wire:model="corePrompt" required maxlength="8000" rows="5" class="{{ $fieldClass }}"
+                    placeholder="Set reply rules for all client services."></textarea>
+                <p class="text-sm text-secondary">Applies to every client. Use the Client Reply prompt in API
+                    Integration to pass these rules to n8n.</p>
+                @error('corePrompt')
+                    <p class="text-sm text-red-500">{{ $message }}</p>
+                @enderror
+            </div>
+            <div class="space-y-2">
+                <label for="client-minimum" class="{{ $labelClass }}">Minimum PDF similarity</label>
+                <input id="client-minimum" type="number" min="0" max="1" step="0.01" required
+                    wire:model="minimumSimilarity" class="{{ $fieldClass }} max-w-36">
+                <p class="text-sm text-secondary">Use 0 to 1. Higher values return fewer excerpts. Test with real
+                    questions before raising this limit.</p>
+                @error('minimumSimilarity')
+                    <p class="text-sm text-red-500">{{ $message }}</p>
+                @enderror
+            </div>
+        </section>
+
+        @if ($errors->has('planFeatures*'))
+            <p role="alert" class="text-sm text-red-500">Check the plan permissions. Reload if the available plans
+                have changed.</p>
+        @endif
         @foreach ($services as $slug => $label)
             @php
                 $plans = $plansByService->get($slug, collect());
@@ -223,9 +296,9 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
                     <span class="flex min-w-0 items-center gap-3">
                         <span
                             class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round" class="size-6" aria-hidden="true">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"
+                                viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                stroke-linecap="round" stroke-linejoin="round" class="size-6" aria-hidden="true">
                                 @switch($slug)
                                     @case('restaurant-automation')
                                         <path d="M10 11v5" />
@@ -338,7 +411,8 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
                         <div>
                             <h3 class="text-label-md font-semibold text-on-surface">Plan instructions</h3>
                             <p class="mt-1 mb-4 text-body-sm font-body-sm text-secondary">
-                                Describe what each plan includes and when the workflow should hand off to the team.
+                                Laravel checks channel and voice access. In n8n, check each action permission before
+                                collecting orders, booking appointments or updating a CRM.
                             </p>
 
                             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -352,6 +426,35 @@ new #[Layout('layouts.admin-app')] #[Title('Client Automation Setups')] class ex
                                         <textarea id="plan-instructions-{{ $plan->id }}" wire:model="planInstructions.{{ $plan->id }}"
                                             rows="3" maxlength="8000" placeholder="Describe what this plan can do and when to hand off."
                                             class="{{ $fieldClass }} bg-white"></textarea>
+                                        <fieldset
+                                            class="mt-2 space-y-2 border-t border-slate-200 pt-3 text-sm text-on-surface">
+                                            <legend class="pr-2 font-semibold">Plan permissions</legend>
+                                            @foreach ($permissionLabels as $feature => $title)
+                                                <label class="flex cursor-pointer items-center gap-2">
+                                                    <input type="checkbox"
+                                                        wire:model="planFeatures.{{ $plan->id }}.{{ $feature }}"
+                                                        class="size-4 cursor-pointer rounded border-slate-300 accent-primary">
+                                                    {{ $title }}
+                                                </label>
+                                            @endforeach
+                                        </fieldset>
+                                        <details class="mt-2 border-t border-slate-200 pt-3 text-sm"
+                                            @if ($errors->has('planFallbacks.' . $plan->id . '.*')) open @endif>
+                                            <summary class="cursor-pointer font-semibold text-primary">Fallback
+                                                messages</summary>
+                                            <p class="mt-2 text-xs leading-5 text-secondary">Used when a permission is
+                                                off. Leave a field blank to use the example shown.</p>
+                                            @foreach (ClientAutomation::DEFAULT_FALLBACKS as $feature => $default)
+                                                <label class="mt-3 block space-y-1 text-on-surface">
+                                                    <span>{{ $permissionLabels[$feature] }}</span>
+                                                    <textarea wire:model="planFallbacks.{{ $plan->id }}.{{ $feature }}" rows="3" maxlength="300"
+                                                        placeholder="{{ $default }}" class="{{ $fieldClass }} bg-white"></textarea>
+                                                </label>
+                                                @error('planFallbacks.' . $plan->id . '.' . $feature)
+                                                    <p class="text-sm text-red-500">{{ $message }}</p>
+                                                @enderror
+                                            @endforeach
+                                        </details>
                                         @error('planInstructions.' . $plan->id)
                                             <p class="text-sm text-red-500">{{ $message }}</p>
                                         @enderror

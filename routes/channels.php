@@ -2,6 +2,7 @@
 
 use App\Enums\UserRole;
 use App\Models\AutomationWorkspace;
+use App\Models\ClientAutomationSetup;
 use App\Models\SupportTicket;
 use App\Models\WorkspaceProject;
 use Illuminate\Support\Facades\Broadcast;
@@ -111,4 +112,15 @@ $authorizeTechwaveAutomation = function ($user, int $workspaceId): bool {
         && AutomationWorkspace::query()->whereKey($workspaceId)->where('key', 'techwave')->exists();
 };
 Broadcast::channel('automation.knowledge.{workspaceId}', $authorizeTechwaveAutomation);
-Broadcast::channel('automation.conversations.{workspaceId}', $authorizeTechwaveAutomation);
+Broadcast::channel('automation.conversations.{workspaceId}', function ($user, int $workspaceId): bool {
+    $role = $user->role;
+    if (($role->value ?? $role) !== UserRole::ADMIN->value) {
+        return false;
+    }
+
+    $key = AutomationWorkspace::whereKey($workspaceId)->value('key');
+
+    return $key === 'techwave'
+        || (preg_match('/^client-setup-([1-9][0-9]*)$/D', $key ?? '', $matches)
+            && ClientAutomationSetup::whereKey($matches[1])->exists());
+});

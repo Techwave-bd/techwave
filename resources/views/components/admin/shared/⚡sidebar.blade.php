@@ -522,7 +522,11 @@ new class extends Component {
                     @foreach (['admin.automation' => 'Overview', 'admin.automation.clients' => 'Client Automation Setups', 'admin.automation.customer-setups' => 'Customer Setups', 'admin.automation.credentials' => 'Credentials', 'admin.automation.integration' => 'API Integration', 'admin.automation.api' => 'API Reference'] as $destination => $label)
                         @continue(in_array($destination, ['admin.automation.clients', 'admin.automation.customer-setups'], true) && (auth()->user()?->role->value ?? auth()->user()?->role) !== 'admin')
                         <a href="{{ route($destination) }}" wire:navigate
-                            wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                            @if ($destination === 'admin.automation.customer-setups')
+                                wire:current="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                            @else
+                                wire:current.exact="bg-white text-blue-700 border-l-4 border-blue-700 font-semibold shadow-sm"
+                            @endif
                             class="block rounded-xl px-2.5 py-2.5 font-manrope text-sm font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900">
                             {{ $label }}
                         </a>
