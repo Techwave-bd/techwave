@@ -2,6 +2,7 @@
 
 use App\Jobs\ProcessKnowledgeSource;
 use App\Models\ClientAutomationSetup;
+use App\Models\AutomationIntake;
 use App\Services\Automation\ClientAutomation;
 use App\Services\Knowledge\KnowledgeEmbeddings;
 use App\Models\AutomationWorkspace;
@@ -32,18 +33,25 @@ new #[Title('My Automation')] class extends Component {
 
     public string $facebookPageId = '';
 
+    public string $whatsappPhoneNumberId = '';
+
     public string $facebookAccessToken = '';
 
-    public string $facebookAppSecret = '';
+    public string $whatsappAccessToken = '';
 
-    public string $facebookVerifyToken = '';
+    public string $metaAppSecret = '';
 
-    public string $facebookGraphVersion = '';
+    public string $metaVerifyToken = '';
+
+    public string $metaGraphVersion = '';
 
     public string $message = '';
 
     #[Locked]
     public string $reply = '';
+
+    #[Locked]
+    public ?string $testChannel = null;
 
     public function mount(?int $order = null): void
     {
@@ -54,7 +62,8 @@ new #[Title('My Automation')] class extends Component {
             $setup = ClientAutomationSetup::query()->where('order_id', $purchase->id)->first();
             $workspace = $setup ? $this->knowledgeWorkspace($setup) : null;
             $this->facebookPageId = $workspace?->channels()->where('platform', 'messenger')->where('current_connection', true)->value('external_id') ?? '';
-            $this->facebookGraphVersion = $workspace?->integration_settings['meta_version'] ?? '';
+            $this->metaGraphVersion = $workspace?->integration_settings['meta_version'] ?? ($workspace?->integration_settings['whatsapp_meta']['meta_version'] ?? '');
+            $this->whatsappPhoneNumberId = $workspace?->channels()->where('platform', 'whatsapp')->where('current_connection', true)->value('external_id') ?? '';
             $this->businessData = array_intersect_key($setup?->business_data ?? [], ClientAutomation::REPLY_FIELDS);
             $language = ucfirst(strtolower(trim($this->businessData['reply_language'] ?? '')));
             $this->businessData['reply_language'] = in_array($language, self::LANGUAGES, true) ? $language : '';
@@ -121,55 +130,78 @@ new #[Title('My Automation')] class extends Component {
 
     public function connectFacebook(): void
     {
+        $this->connectMeta('messenger');
+    }
+
+    public function connectWhatsApp(): void
+    {
+        $this->connectMeta('whatsapp');
+    }
+
+    private function connectMeta(string $platform): void
+    {
+        $whatsapp = $platform === 'whatsapp';
+        $prefix = $whatsapp ? 'whatsapp' : 'facebook';
+        $idField = $whatsapp ? 'whatsappPhoneNumberId' : 'facebookPageId';
+        $tokenField = $prefix . 'AccessToken';
+
         $purchase = $this->purchase();
         abort_unless(app(ClientAutomation::class)->entitled($purchase), 403);
         $setup = ClientAutomationSetup::query()->where('order_id', $purchase->id)->firstOrFail();
         $workspace = $this->knowledgeWorkspace($setup);
+        $automation = app(ClientAutomation::class);
+        if (!$automation->allows($purchase, $automation->settings(), $platform)) {
+            $this->addError($idField, 'Your plan does not include this channel.');
+
+            return;
+        }
         $settings = $workspace?->integration_settings ?? [];
-        $storedToken = $workspace?->channels()->where('platform', 'messenger')->where('current_connection', true)->where('external_id', $this->facebookPageId)->value('access_token');
+        $settings = $whatsapp ? $settings['whatsapp_meta'] ?? [] : $settings;
+        if (blank($settings['meta_version'] ?? null) || blank($settings['meta_app_secret'] ?? null) || blank($settings['meta_verify_token'] ?? null)) {
+            $this->addError($idField, 'Save your Meta App Settings before connecting this channel.');
+
+            return;
+        }
+
+        $storedToken = $workspace?->channels()->where('platform', $platform)->where('current_connection', true)->where('external_id', $this->{$idField})->value('access_token');
 
         $data = $this->validate([
-            'facebookPageId' => ['required', 'regex:/^\d{1,40}$/D'],
-            'facebookAccessToken' => [filled($storedToken) ? 'nullable' : 'required', 'string', 'max:4096', 'regex:/^\S+$/D'],
-            'facebookAppSecret' => [filled($settings['meta_app_secret'] ?? null) ? 'nullable' : 'required', 'string', 'min:16', 'max:128', 'regex:/^\S+$/D'],
-            'facebookVerifyToken' => [filled($settings['meta_verify_token'] ?? null) ? 'nullable' : 'required', 'alpha_dash:ascii', 'min:16', 'max:128'],
-            'facebookGraphVersion' => ['required', 'regex:/^v[0-9]{1,3}\.[0-9]{1,2}$/D'],
+            $idField => ['required', 'regex:/^\d{1,40}$/D'],
+            $tokenField => [filled($storedToken) ? 'nullable' : 'required', 'string', 'max:4096', 'regex:/^\S+$/D'],
         ]);
 
-        $data['facebookAccessToken'] = filled($data['facebookAccessToken'] ?? null) ? $data['facebookAccessToken'] : decrypt($storedToken);
-        $data['facebookAppSecret'] = filled($data['facebookAppSecret'] ?? null) ? $data['facebookAppSecret'] : $settings['meta_app_secret'];
-        $data['facebookVerifyToken'] = filled($data['facebookVerifyToken'] ?? null) ? $data['facebookVerifyToken'] : $settings['meta_verify_token'];
+        $data[$tokenField] = filled($data[$tokenField] ?? null) ? $data[$tokenField] : decrypt($storedToken);
 
         $page = rescue(
             fn() => Http::acceptJson()
                 ->withoutRedirecting()
                 ->timeout(10)
-                ->withToken($data['facebookAccessToken'])
-                ->get('https://graph.facebook.com/' . $data['facebookGraphVersion'] . '/me', [
-                    'fields' => 'id',
-                    'appsecret_proof' => hash_hmac('sha256', $data['facebookAccessToken'], $data['facebookAppSecret']),
+                ->withToken($data[$tokenField])
+                ->get('https://graph.facebook.com/' . $settings['meta_version'] . '/' . ($whatsapp ? $data[$idField] : 'me'), [
+                    'fields' => $whatsapp ? 'id,display_phone_number' : 'id',
+                    'appsecret_proof' => hash_hmac('sha256', $data[$tokenField], $settings['meta_app_secret']),
                 ]),
             fn() => null,
             report: false,
         );
-        if (!$page?->successful() || $page->json('id') !== $data['facebookPageId']) {
-            $this->addError('facebookPageId', 'Meta could not verify this Page ID and access token. Check your credentials and Graph API version.');
+        if (!$page?->successful() || (string) $page->json('id') !== $data[$idField] || ($whatsapp && blank($page->json('display_phone_number')))) {
+            $this->addError($idField, 'Meta could not verify this ID and access token. Check your credentials and Graph API version.');
 
             return;
         }
 
         $workspace = $this->knowledgeWorkspace($setup, true);
         try {
-            DB::transaction(function () use ($workspace, $data): void {
+            DB::transaction(function () use ($workspace, $data, $platform, $idField, $tokenField): void {
                 $workspace = AutomationWorkspace::query()->lockForUpdate()->findOrFail($workspace->id);
-                $channels = $workspace->channels()->toBase()->where('platform', 'messenger');
+                $channels = $workspace->channels()->toBase()->where('platform', $platform);
                 (clone $channels)
                     ->where('current_connection', true)
-                    ->where('external_id', '!=', $data['facebookPageId'])
+                    ->where('external_id', '!=', $data[$idField])
                     ->update(['current_connection' => null, 'enabled' => false, 'updated_at' => now()]);
-                $channel = (clone $channels)->where('external_id', $data['facebookPageId'])->first();
+                $channel = (clone $channels)->where('external_id', $data[$idField])->first();
                 $attributes = [
-                    'access_token' => encrypt($data['facebookAccessToken']),
+                    'access_token' => encrypt($data[$tokenField]),
                     'current_connection' => true,
                     'enabled' => true,
                     'updated_at' => now(),
@@ -180,29 +212,66 @@ new #[Title('My Automation')] class extends Component {
                     DB::table('automation_channels')->insert(
                         $attributes + [
                             'workspace_id' => $workspace->id,
-                            'platform' => 'messenger',
-                            'external_id' => $data['facebookPageId'],
+                            'platform' => $platform,
+                            'external_id' => $data[$idField],
                             'created_at' => now(),
                         ],
                     );
                 }
-                $workspace->integration_settings =
-                    [
-                        'meta_app_secret' => $data['facebookAppSecret'],
-                        'meta_verify_token' => $data['facebookVerifyToken'],
-                        'meta_version' => $data['facebookGraphVersion'],
-                    ] +
-                    ($workspace->integration_settings ?? []);
-                $workspace->save();
             });
         } catch (\Illuminate\Database\UniqueConstraintViolationException) {
-            $this->addError('facebookPageId', 'This Page is already assigned to an automation setup.');
+            $this->addError($idField, 'This connection is already assigned to an automation setup.');
 
             return;
         }
 
-        $this->reset('facebookAccessToken', 'facebookAppSecret', 'facebookVerifyToken');
-        $this->dispatch('facebook-connection-saved');
+        $this->reset($tokenField);
+        $this->dispatch($whatsapp ? 'whatsapp-connection-saved' : 'facebook-connection-saved');
+    }
+
+    public function saveMetaSettings(): void
+    {
+        $purchase = $this->purchase();
+        abort_unless(app(ClientAutomation::class)->entitled($purchase), 403);
+        $setup = ClientAutomationSetup::query()->where('order_id', $purchase->id)->firstOrFail();
+        $workspace = $this->knowledgeWorkspace($setup, true);
+
+        DB::transaction(function () use ($workspace): void {
+            $workspace = AutomationWorkspace::query()->lockForUpdate()->findOrFail($workspace->id);
+            $settings = $workspace->integration_settings ?? [];
+            $whatsapp = $settings['whatsapp_meta'] ?? [];
+            $secret = $this->sharedMetaValue($settings, $whatsapp, 'meta_app_secret');
+            $verifyToken = $this->sharedMetaValue($settings, $whatsapp, 'meta_verify_token');
+
+            $data = $this->validate([
+                'metaGraphVersion' => ['required', 'regex:/^v[0-9]{1,3}\.[0-9]{1,2}$/D'],
+                'metaAppSecret' => [filled($secret) ? 'nullable' : 'required', 'string', 'min:16', 'max:128', 'regex:/^\S+$/D'],
+                'metaVerifyToken' => [filled($verifyToken) ? 'nullable' : 'required', 'alpha_dash:ascii', 'min:16', 'max:128'],
+            ]);
+
+            $meta = [
+                'meta_version' => $data['metaGraphVersion'],
+                'meta_app_secret' => $data['metaAppSecret'] ?? '' ?: $secret,
+                'meta_verify_token' => $data['metaVerifyToken'] ?? '' ?: $verifyToken,
+            ];
+            $workspace->integration_settings = $meta + ['whatsapp_meta' => $meta + $whatsapp] + $settings;
+            $workspace->save();
+        });
+
+        $this->reset('metaAppSecret', 'metaVerifyToken');
+        $this->dispatch('meta-settings-saved');
+    }
+
+    private function sharedMetaValue(array $facebook, array $whatsapp, string $key): ?string
+    {
+        $facebookValue = $facebook[$key] ?? null;
+        $whatsappValue = $whatsapp[$key] ?? null;
+
+        if (filled($facebookValue) && filled($whatsappValue) && $facebookValue !== $whatsappValue) {
+            return null;
+        }
+
+        return $facebookValue ?? $whatsappValue;
     }
 
     public function revealFacebookCredential(string $field): ?string
@@ -210,28 +279,38 @@ new #[Title('My Automation')] class extends Component {
         $workspace = $this->ownedKnowledgeWorkspace();
 
         return match ($field) {
-            'facebookAccessToken' => $this->savedFacebookPageToken($workspace),
-            'facebookAppSecret' => $workspace->integration_settings['meta_app_secret'] ?? null,
-            'facebookVerifyToken' => $workspace->integration_settings['meta_verify_token'] ?? null,
+            'facebookAccessToken' => $this->savedMetaToken($workspace, 'messenger', $this->facebookPageId),
+            'metaAppSecret' => $this->sharedMetaValue($workspace->integration_settings ?? [], $workspace->integration_settings['whatsapp_meta'] ?? [], 'meta_app_secret'),
+            'metaVerifyToken' => $this->sharedMetaValue($workspace->integration_settings ?? [], $workspace->integration_settings['whatsapp_meta'] ?? [], 'meta_verify_token'),
             default => abort(404),
         };
     }
 
-    private function savedFacebookPageToken(AutomationWorkspace $workspace): ?string
+    private function savedMetaToken(AutomationWorkspace $workspace, string $platform, string $externalId): ?string
     {
-        $token = $workspace->channels()->where('platform', 'messenger')->where('current_connection', true)->where('external_id', $this->facebookPageId)->value('access_token');
+        $token = $workspace->channels()->where('platform', $platform)->where('current_connection', true)->where('external_id', $externalId)->value('access_token');
 
         return $token === null ? null : decrypt($token);
     }
 
     public function disconnectFacebook(): void
     {
+        $this->disconnectMeta('messenger');
+    }
+
+    public function disconnectWhatsApp(): void
+    {
+        $this->disconnectMeta('whatsapp');
+    }
+
+    private function disconnectMeta(string $platform): void
+    {
         $purchase = $this->purchase();
         $setup = ClientAutomationSetup::query()->where('order_id', $purchase->id)->firstOrFail();
         $workspace = $this->knowledgeWorkspace($setup);
         $workspace
             ?->channels()
-            ->where('platform', 'messenger')
+            ->where('platform', $platform)
             ->where('current_connection', true)
             ->update(['enabled' => false]);
     }
@@ -359,10 +438,12 @@ new #[Title('My Automation')] class extends Component {
         $this->reset('document');
     }
 
-    public function run(): void
+    public function run(string $channel = 'messenger'): void
     {
+        abort_unless(in_array($channel, ['messenger', 'whatsapp'], true), 422);
         $purchase = $this->purchase();
         abort_unless(app(ClientAutomation::class)->entitled($purchase), 403);
+        $this->testChannel = $channel;
         $this->reply = '';
         $this->resetErrorBag('run');
         $message = $this->validate(['message' => 'required|string|max:2000'])['message'];
@@ -374,14 +455,26 @@ new #[Title('My Automation')] class extends Component {
         }
         $automation = app(ClientAutomation::class);
         $settings = $automation->settings();
-        [$url, $token] = $automation->workflow($purchase, $settings);
+        if (!$automation->allows($purchase, $settings, $channel)) {
+            $this->addError('run', 'Your plan does not include this channel.');
 
-        if (!$setup || blank($url) || blank($token)) {
-            $this->addError('run', $setup ? 'Techwave has not connected the automation workflow yet.' : 'Save your business data before running the automation.');
+            return;
+        }
+        if (!$setup) {
+            $this->addError('run', 'Save your business data before running the automation.');
 
             return;
         }
 
+        $workspace = $this->knowledgeWorkspace($setup, true);
+        [$url, $token] = $automation->workflow($purchase, $settings, $setup, $workspace);
+        if (blank($url) || blank($token)) {
+            $this->addError('run', 'Techwave has not connected the automation workflow yet.');
+
+            return;
+        }
+
+        $previewId = (string) Str::uuid();
         $result = RateLimiter::attempt(
             'client-automation-run:' . auth()->id(),
             6,
@@ -393,9 +486,12 @@ new #[Title('My Automation')] class extends Component {
                     ->post(
                         $url,
                         [
-                            'event_id' => (string) Str::uuid(),
+                            'event_id' => $previewId,
+                            'memory_key' => "preview:{$setup->id}:{$channel}:{$previewId}",
+                            'history' => [],
                             'event' => 'client.automation.preview',
-                        ] + $automation->payload($setup, $purchase, $settings, $this->knowledgeWorkspace($setup), $message),
+                            'channel' => $channel,
+                        ] + $automation->payload($setup, $purchase, $settings, $workspace, $message),
                     ),
                 fn() => null,
                 report: false,
@@ -408,7 +504,16 @@ new #[Title('My Automation')] class extends Component {
             return;
         }
 
+        if ($result instanceof Response && $result->successful()) {
+            $automation->recordWorkflowUsage($workspace, $previewId, $result->json('usage'));
+        }
         $reply = $result instanceof Response && $result->successful() ? $result->json('reply') : null;
+        if ($result instanceof Response && $result->successful()) {
+            $blocked = $automation->blockedAction($purchase, $settings, $result->json('blocked_feature'));
+            if ($blocked !== null) {
+                $reply = $automation->fallbacks($purchase, $settings)[$blocked];
+            }
+        }
         if (!is_string($reply) || blank($reply)) {
             $this->addError('run', 'The workflow did not return a reply. Try again or contact Techwave.');
 
@@ -431,6 +536,7 @@ new #[Title('My Automation')] class extends Component {
         return [
             'orders' => $purchase ? collect() : $this->orders()->latest()->get(),
             'purchase' => $purchase,
+            'features' => $purchase ? app(ClientAutomation::class)->features($purchase, app(ClientAutomation::class)->settings()) : [],
             'replyFields' => ClientAutomation::REPLY_FIELDS,
             'languages' => self::LANGUAGES,
             'facebookChannel' => $workspace
@@ -440,9 +546,17 @@ new #[Title('My Automation')] class extends Component {
                 ->first(['external_id', 'enabled']),
             'savedFacebookCredentials' => [
                 'facebookAccessToken' => $workspace?->channels()->where('platform', 'messenger')->where('current_connection', true)->where('external_id', $this->facebookPageId)->exists() ?? false,
-                'facebookAppSecret' => filled($workspace?->integration_settings['meta_app_secret'] ?? null),
-                'facebookVerifyToken' => filled($workspace?->integration_settings['meta_verify_token'] ?? null),
             ],
+            'whatsappChannel' => $workspace
+                ?->channels()
+                ->where('platform', 'whatsapp')
+                ->where('current_connection', true)
+                ->first(['external_id', 'enabled']),
+            'savedMetaCredentials' => [
+                'metaAppSecret' => filled($this->sharedMetaValue($workspace?->integration_settings ?? [], $workspace?->integration_settings['whatsapp_meta'] ?? [], 'meta_app_secret')),
+                'metaVerifyToken' => filled($this->sharedMetaValue($workspace?->integration_settings ?? [], $workspace?->integration_settings['whatsapp_meta'] ?? [], 'meta_verify_token')),
+            ],
+            'whatsappCallback' => $workspace && filled($workspace->integration_settings['whatsapp_meta']['meta_verify_token'] ?? null) ? route('automation.client.whatsapp', $workspace->id) : null,
             'facebookCallback' => $workspace && filled($workspace->integration_settings['meta_verify_token'] ?? null) ? route('automation.client.webhook', $workspace->id) : null,
             'documents' =>
                 $workspace
@@ -451,6 +565,14 @@ new #[Title('My Automation')] class extends Component {
                     ->get(['id', 'filename', 'status', 'enabled']) ?? collect(),
             'canEdit' => $purchase && app(ClientAutomation::class)->entitled($purchase),
             'setupId' => $setup?->id,
+            'intakes' =>
+                $setup && app(ClientAutomation::class)->entitled($purchase)
+                    ? AutomationIntake::where('setup_id', $setup->id)
+                        ->whereNotNull('confirmed_at')
+                        ->latest('confirmed_at')
+                        ->latest('id')
+                        ->paginate(10, ['*'], 'requests')
+                    : null,
             'paused' => $setup?->paused ?? false,
         ];
     }
@@ -518,26 +640,42 @@ new #[Title('My Automation')] class extends Component {
                                             aria-labelledby="automation-workflow-title"
                                             class="col-start-1 row-start-1 min-w-0 overflow-x-auto bg-slate-950 bg-[radial-gradient(circle_at_center,#64748b45_1px,transparent_1px)] bg-size-[18px_18px]">
                                             <div
-                                                class="mx-auto flex w-max min-w-full items-start justify-center px-2 py-7 sm:px-6 sm:py-16">
+                                                class="mx-auto grid w-max min-w-full grid-cols-[3.5rem_1.75rem_3.5rem_1.75rem_3.5rem_1.75rem_3.5rem_1.75rem_3.5rem] grid-rows-[6rem_6rem] items-center justify-center px-3 py-5 sm:grid-cols-[6rem_4rem_6rem_4rem_6rem_4rem_6rem_4rem_6rem] sm:grid-rows-[9rem_9rem] sm:px-6 sm:py-8">
+                                                <svg class="col-start-2 row-span-2 row-start-1 h-full w-full text-slate-500"
+                                                    viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                                    <path d="M0 50 H100" stroke="currentColor" fill="none"
+                                                        vector-effect="non-scaling-stroke" />
+                                                </svg>
+                                                <svg class="col-start-4 row-span-2 row-start-1 h-full w-full text-slate-500"
+                                                    viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                                    <path d="M0 50 H100" stroke="currentColor" fill="none"
+                                                        vector-effect="non-scaling-stroke" />
+                                                </svg>
+                                                <svg class="col-start-6 row-span-2 row-start-1 h-full w-full text-slate-500"
+                                                    viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                                    <path d="M0 50 C55 50 45 25 100 25 M0 50 C55 50 45 75 100 75"
+                                                        stroke="currentColor" fill="none"
+                                                        vector-effect="non-scaling-stroke" />
+                                                </svg>
+                                                <svg class="col-start-8 row-span-2 row-start-1 h-full w-full text-slate-500"
+                                                    viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                                                    <path d="M0 25 H100 M0 75 H100" stroke="currentColor" fill="none"
+                                                        vector-effect="non-scaling-stroke" />
+                                                </svg>
                                                 @foreach ([
-        'setup' => ['label' => 'Assistant Profile', 'color' => 'text-cyan-300'],
-        'knowledge' => ['label' => 'Knowledge PDFs', 'color' => 'text-violet-300'],
-        'facebook' => ['label' => 'Facebook Page', 'color' => 'text-blue-300'],
-        'test' => ['label' => 'Test reply', 'color' => 'text-emerald-300'],
+        'setup' => ['label' => 'Assistant Profile', 'color' => 'text-cyan-300', 'placement' => 'col-start-1 row-span-2 row-start-1'],
+        'knowledge' => ['label' => 'Knowledge PDFs', 'color' => 'text-violet-300', 'placement' => 'col-start-3 row-span-2 row-start-1'],
+        'meta' => ['label' => 'Meta App Settings', 'color' => 'text-sky-300', 'placement' => 'col-start-5 row-span-2 row-start-1'],
+        'facebook' => ['label' => 'Facebook Page', 'color' => 'text-blue-300', 'placement' => 'col-start-7 row-start-1'],
+        'whatsapp' => ['label' => 'WhatsApp Business', 'color' => 'text-emerald-300', 'placement' => 'col-start-7 row-start-2'],
+        'test-messenger' => ['label' => 'Test Facebook reply', 'color' => 'text-blue-300', 'placement' => 'col-start-9 row-start-1'],
+        'test-whatsapp' => ['label' => 'Test WhatsApp reply', 'color' => 'text-emerald-300', 'placement' => 'col-start-9 row-start-2'],
     ] as $node => $meta)
-                                                    @unless ($loop->first)
-                                                        <span
-                                                            class="relative mt-7 block h-px w-7 shrink-0 bg-slate-500 sm:mt-11 sm:w-20"
-                                                            aria-hidden="true">
-                                                            <span
-                                                                class="absolute right-1 top-1/2 size-1.5 -translate-y-1/2 rotate-45 border-r border-t border-slate-400 sm:right-2 sm:size-2"></span>
-                                                        </span>
-                                                    @endunless
                                                     <button type="button"
                                                         @click="activeNode = @js($node); $nextTick(() => $refs.closeNode.focus())"
                                                         :aria-pressed="activeNode === @js($node)"
                                                         aria-controls="automation-{{ $node }}"
-                                                        class="group flex w-14 shrink-0 flex-col items-center gap-1.5 rounded-lg text-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 sm:w-24 sm:gap-2 sm:focus-visible:outline-offset-4">
+                                                        class="{{ $meta['placement'] }} group relative w-full cursor-pointer rounded-lg text-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300 sm:focus-visible:outline-offset-4">
                                                         <span
                                                             :class="activeNode === @js($node) ?
                                                                 'border-cyan-400 bg-slate-800 ring-2 ring-cyan-400/20' :
@@ -568,6 +706,15 @@ new #[Title('My Automation')] class extends Component {
                                                                     <path d="M8 18v-1" />
                                                                     <path d="M12 18v-6" />
                                                                     <path d="M16 18v-3" />
+                                                                @elseif ($node === 'meta')
+                                                                    <rect x="4" y="4" width="16" height="16"
+                                                                        rx="3" />
+                                                                    <path d="M8 9h8M8 15h8M10 7v4M14 13v4" />
+                                                                @elseif ($node === 'whatsapp')
+                                                                    <path
+                                                                        d="M21 11.5a9 9 0 0 1-13.2 8L3 21l1.5-4.8A9 9 0 1 1 21 11.5Z" />
+                                                                    <path
+                                                                        d="M8 8c0 4 3 7 7 7l1-2-3-1-1 1-2-2 1-1-1-3Z" />
                                                                 @elseif ($node === 'facebook')
                                                                     <path
                                                                         d="M21 11.5a8.4 8.4 0 0 1-8.8 8.1 9.3 9.3 0 0 1-2.4-.3L6 21v-3.6a7.8 7.8 0 0 1-2.5-5.9 8.4 8.4 0 0 1 8.7-8.1 8.4 8.4 0 0 1 8.8 8.1Z" />
@@ -578,25 +725,25 @@ new #[Title('My Automation')] class extends Component {
                                                                     <circle cx="12" cy="12" r="10" />
                                                                 @endif
                                                             </svg>
-                                                            @unless ($loop->last)
+                                                            @unless (str_starts_with($node, 'test-'))
                                                                 <span
                                                                     class="absolute right-0 top-1/2 z-10 size-3 translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-slate-400 bg-slate-950"
                                                                     aria-hidden="true"></span>
                                                             @endunless
                                                         </span>
                                                         <span
-                                                            class="text-[10px] font-semibold leading-tight text-slate-100 sm:text-sm">{{ $meta['label'] }}</span>
+                                                            class="absolute inset-x-0 top-full mt-1.5 text-[10px] font-semibold leading-tight text-slate-100 sm:text-sm">{{ $meta['label'] }}</span>
                                                     </button>
                                                 @endforeach
                                             </div>
                                         </nav>
                                         <aside x-show="activeNode !== null" x-cloak aria-label="Selected node settings"
                                             @keydown.escape.stop="$refs.closeNode.click()"
-                                            class="relative z-10 col-start-1 row-start-1 my-3 w-[calc(100%_-_6rem)] min-w-0 max-w-xl place-self-center rounded-xl border border-slate-600/70 bg-slate-900/65 px-4 pb-4 pt-3 shadow-2xl backdrop-blur-sm sm:px-5 sm:pb-5">
+                                            class="relative z-10 col-start-1 row-start-1 my-3 w-[calc(100%_-_1.5rem)] min-w-0 max-w-xl place-self-center rounded-xl border border-slate-600/70 bg-slate-900/65 px-4 pb-4 pt-3 shadow-2xl backdrop-blur-sm max-sm:text-sm max-sm:[&_.text-sm]:text-xs sm:px-5 sm:pb-5">
                                             <button type="button" x-ref="closeNode"
                                                 @click="const selected = $refs.workflowNodes.querySelector('[aria-pressed=true]'); activeNode = null; $nextTick(() => selected?.focus())"
                                                 aria-label="Close node settings"
-                                                class="absolute left-full top-0 ml-2 inline-flex size-8 items-center justify-center rounded-full border border-slate-600 bg-slate-900/80 text-slate-300 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300">
+                                                class="mb-1 ml-auto flex size-8 cursor-pointer items-center justify-center rounded-full border border-slate-600 bg-slate-900/80 text-slate-300 hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300">
                                                 <span class="material-symbols-outlined text-xl"
                                                     aria-hidden="true">close</span>
                                             </button>
@@ -642,11 +789,7 @@ new #[Title('My Automation')] class extends Component {
 
                                                     <div class="mt-5 flex flex-wrap items-center gap-3">
                                                         <button type="submit" wire:loading.attr="disabled"
-                                                            class="inline-flex items-center gap-2 rounded-xl bg-linear-to-r from-cyan-500 to-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-cyan-500/20 transition hover:-translate-y-0.5 disabled:opacity-60">
-                                                            <span
-                                                                class="material-symbols-outlined text-base">save</span>
-                                                            Save setup
-                                                        </button>
+                                                            class="cursor-pointer disabled:cursor-not-allowed inline-flex items-center gap-2 rounded-xl bg-linear-to-r from-cyan-500 to-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-cyan-500/20 transition hover:-translate-y-0.5 disabled:opacity-60">Save</button>
                                                         <span x-show="saved" x-cloak role="status"
                                                             class="inline-flex items-center gap-1.5 text-sm text-emerald-300">
                                                             <span
@@ -657,54 +800,69 @@ new #[Title('My Automation')] class extends Component {
                                                 </form>
                                             </div>
 
-                                            <form wire:submit="run" id="automation-test"
-                                                x-show="activeNode === 'test'" x-cloak>
-                                                @if ($paused)
-                                                    <div class="mb-4 rounded-xl border border-amber-300/20 bg-amber-400/10 p-4 text-sm text-amber-200"
-                                                        role="status">
-                                                        Techwave has paused this automation.
+                                            @foreach (['messenger' => 'Facebook', 'whatsapp' => 'WhatsApp'] as $channel => $channelLabel)
+                                                <form wire:submit="run('{{ $channel }}')"
+                                                    id="automation-test-{{ $channel }}"
+                                                    wire:key="test-reply-{{ $channel }}"
+                                                    x-show="activeNode === @js('test-' . $channel)" x-cloak>
+                                                    <p class="mb-3 text-sm text-blue-100/75">{{ $channelLabel }}
+                                                        preview. The reply appears here in the dashboard.</p>
+                                                    @if (!$features[$channel])
+                                                        <p class="mb-4 text-sm text-amber-200">Your plan does not
+                                                            include this channel.</p>
+                                                    @elseif ($paused)
+                                                        <div class="mb-4 rounded-xl border border-amber-300/20 bg-amber-400/10 p-4 text-sm text-amber-200"
+                                                            role="status">
+                                                            Techwave has paused this automation.
+                                                        </div>
+                                                    @endif
+
+                                                    <label class="block space-y-1.5">
+                                                        <span class="text-sm font-medium text-blue-100/85">Sample
+                                                            customer
+                                                            message</span>
+                                                        <textarea wire:model="message" maxlength="2000" required rows="4"
+                                                            placeholder="Type a sample message your customer might send..."
+                                                            class="block w-full rounded-xl border border-white/10 bg-white/6 px-4 py-2.5 text-sm text-white placeholder:text-blue-100/35 outline-none transition focus:border-cyan-300/40"></textarea>
+                                                    </label>
+                                                    @if ($testChannel === $channel)
+                                                        @error('message')
+                                                            <p role="alert" class="mt-2 text-sm text-rose-300">
+                                                                {{ $message }}</p>
+                                                        @enderror
+                                                        @error('run')
+                                                            <p role="alert" class="mt-2 text-sm text-rose-300">
+                                                                {{ $message }}</p>
+                                                        @enderror
+                                                    @endif
+
+                                                    <div class="mt-4 flex flex-wrap items-center gap-3">
+                                                        <button type="submit" @disabled($paused || !$features[$channel])
+                                                            wire:loading.attr="disabled"
+                                                            wire:target="run('{{ $channel }}')"
+                                                            class="inline-flex items-center gap-2 rounded-xl border border-cyan-300/25 bg-cyan-400/10 px-5 py-2.5 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/20 disabled:opacity-50">
+                                                            <span
+                                                                class="material-symbols-outlined text-base">send</span>
+                                                            Run test
+                                                        </button>
+                                                        <span wire:loading wire:target="run('{{ $channel }}')"
+                                                            role="status"
+                                                            class="text-sm text-blue-100/60">Running…</span>
                                                     </div>
-                                                @endif
 
-                                                <label class="block space-y-1.5">
-                                                    <span class="text-sm font-medium text-blue-100/85">Sample customer
-                                                        message</span>
-                                                    <textarea wire:model="message" maxlength="2000" required rows="4"
-                                                        placeholder="Type a sample message your customer might send..."
-                                                        class="block w-full rounded-xl border border-white/10 bg-white/6 px-4 py-2.5 text-sm text-white placeholder:text-blue-100/35 outline-none transition focus:border-cyan-300/40"></textarea>
-                                                </label>
-                                                @error('message')
-                                                    <p role="alert" class="mt-2 text-sm text-rose-300">
-                                                        {{ $message }}</p>
-                                                @enderror
-                                                @error('run')
-                                                    <p role="alert" class="mt-2 text-sm text-rose-300">
-                                                        {{ $message }}</p>
-                                                @enderror
-
-                                                <div class="mt-4 flex flex-wrap items-center gap-3">
-                                                    <button type="submit" @disabled($paused)
-                                                        wire:loading.attr="disabled"
-                                                        class="inline-flex items-center gap-2 rounded-xl border border-cyan-300/25 bg-cyan-400/10 px-5 py-2.5 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/20 disabled:opacity-50">
-                                                        <span class="material-symbols-outlined text-base">send</span>
-                                                        Run test
-                                                    </button>
-                                                    <span wire:loading wire:target="run" role="status"
-                                                        class="text-sm text-blue-100/60">Running…</span>
-                                                </div>
-
-                                                @if ($reply)
-                                                    <div
-                                                        class="mt-5 rounded-2xl border border-white/10 bg-white/6 p-4">
-                                                        <p
-                                                            class="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-cyan-200/70">
-                                                            Assistant reply</p>
-                                                        <p role="status"
-                                                            class="whitespace-pre-wrap break-words text-sm leading-6 text-blue-50/90">
-                                                            {{ $reply }}</p>
-                                                    </div>
-                                                @endif
-                                            </form>
+                                                    @if ($testChannel === $channel && $reply)
+                                                        <div
+                                                            class="mt-5 rounded-2xl border border-white/10 bg-white/6 p-4">
+                                                            <p
+                                                                class="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-cyan-200/70">
+                                                                Assistant reply</p>
+                                                            <p role="status"
+                                                                class="whitespace-pre-wrap break-words text-sm leading-6 text-blue-50/90">
+                                                                {{ $reply }}</p>
+                                                        </div>
+                                                    @endif
+                                                </form>
+                                            @endforeach
 
                                             <section id="automation-knowledge" x-show="activeNode === 'knowledge'"
                                                 x-cloak>
@@ -812,6 +970,129 @@ new #[Title('My Automation')] class extends Component {
                                                     </div>
                                                 @endif
                                             </section>
+                                            <section id="automation-meta" x-show="activeNode === 'meta'" x-cloak>
+                                                @if ($setupId)
+                                                    <p class="mb-4 text-sm text-blue-100/75">Enter the Graph API
+                                                        version, app secret, and verify token for the Meta app connected
+                                                        to both channels.</p>
+                                                    @if ($facebookCallback)
+                                                        <div class="mb-3 space-y-1 text-sm" x-data="{
+                                                            message: '',
+                                                            resetTimer: null,
+                                                            destroy() { clearTimeout(this.resetTimer); },
+                                                            async copyCallback() {
+                                                                const input = this.$refs.callback;
+                                                                clearTimeout(this.resetTimer);
+                                                                try {
+                                                                    await navigator.clipboard.writeText(input.value);
+                                                                    this.message = 'Copied';
+                                                                } catch {
+                                                                    input.focus();
+                                                                    input.select();
+                                                                    this.message = document.execCommand('copy') ?
+                                                                        'Copied' :
+                                                                        'Press Ctrl+C or Command+C to copy.';
+                                                                }
+                                                                this.resetTimer = setTimeout(() => this.message = '', 2500);
+                                                            },
+                                                        }">
+                                                            <label for="client-meta-callback">Meta callback URL</label>
+                                                            <div class="relative">
+                                                                <input id="client-meta-callback" x-ref="callback"
+                                                                    readonly value="{{ $facebookCallback }}"
+                                                                    class="w-full rounded-xl border border-white/10 bg-white/6 py-2 pl-3 pr-12 text-sm">
+                                                                <button type="button"
+                                                                    aria-label="Copy Meta callback URL"
+                                                                    title="Copy Meta callback URL"
+                                                                    x-on:click="copyCallback()"
+                                                                    class="absolute inset-y-0 right-1 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-cyan-200 hover:bg-white/10">
+                                                                    <span class="material-symbols-outlined text-lg"
+                                                                        aria-hidden="true"
+                                                                        x-text="message === 'Copied' ? 'check' : 'content_copy'">content_copy</span>
+                                                                </button>
+                                                                <p x-show="message" x-cloak x-text="message"
+                                                                    role="status"
+                                                                    class="pointer-events-none absolute right-0 bottom-full z-10 mb-1 rounded-md bg-slate-800 px-2 py-1 text-xs font-medium text-cyan-200 shadow-lg">
+                                                                </p>
+                                                            </div>
+                                                        </div>
+                                                    @endif
+                                                    <form wire:submit="saveMetaSettings"
+                                                        class="grid gap-3 sm:grid-cols-2">
+                                                        @foreach ([
+        'metaGraphVersion' => ['Graph API version', 'text', 'e.g. v23.0'],
+        'metaAppSecret' => ['Meta app secret', 'password', 'Enter the app secret'],
+        'metaVerifyToken' => ['Webhook verify token', 'password', 'Enter your verify token'],
+    ] as $key => [$label, $type, $placeholder])
+                                                            <div class="space-y-1 text-sm {{ $key === 'metaVerifyToken' ? 'sm:col-span-2' : '' }}"
+                                                                wire:key="meta-field-{{ $key }}">
+                                                                <label
+                                                                    for="{{ $key }}">{{ $label }}</label>
+                                                                @if ($type === 'password')
+                                                                    @php $saved = $savedMetaCredentials[$key]; @endphp
+                                                                    <div class="relative"
+                                                                        data-saved="{{ $saved ? 'true' : 'false' }}"
+                                                                        x-data="{ visible: false, savedValue: '', loading: false }"
+                                                                        x-on:meta-settings-saved.window="visible = false; savedValue = ''">
+                                                                        <input id="{{ $key }}"
+                                                                            x-ref="value"
+                                                                            :type="visible ? 'text' : 'password'"
+                                                                            wire:model="{{ $key }}"
+                                                                            autocomplete="new-password"
+                                                                            @required(!$saved)
+                                                                            placeholder="{{ $saved ? '••••••••••••' : $placeholder }}"
+                                                                            class="w-full rounded-xl border border-white/10 bg-white/6 py-2 pl-3 pr-11">
+                                                                        <input
+                                                                            x-show="visible && savedValue && !$refs.value.value"
+                                                                            x-cloak :value="savedValue" readonly
+                                                                            aria-label="Saved {{ $label }}"
+                                                                            class="absolute inset-0 w-full rounded-xl border border-white/10 bg-slate-900 py-2 pl-3 pr-11">
+                                                                        <button type="button" :disabled="loading"
+                                                                            :aria-pressed="visible"
+                                                                            :aria-label="(visible ? 'Hide ' : 'Show ') +
+                                                                            @js($label)"
+                                                                            x-on:click="
+                                                                if (visible) { visible = false; savedValue = ''; return; }
+                                                                if ($refs.value.value || $el.parentElement.dataset.saved !== 'true') { visible = true; return; }
+                                                                loading = true;
+                                                                try {
+                                                                    savedValue = await $wire.revealFacebookCredential(@js($key)) || '';
+                                                                    visible = !!savedValue;
+                                                                } finally {
+                                                                    loading = false;
+                                                                }
+                                                            "
+                                                                            class="absolute inset-y-0 right-1 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-cyan-200 hover:bg-white/10 disabled:opacity-50">
+                                                                            <span
+                                                                                class="material-symbols-outlined text-lg"
+                                                                                aria-hidden="true"
+                                                                                x-text="visible ? 'visibility_off' : 'visibility'">visibility</span>
+                                                                        </button>
+                                                                    </div>
+                                                                @else
+                                                                    <input id="{{ $key }}" type="text"
+                                                                        wire:model="{{ $key }}"
+                                                                        autocomplete="off"
+                                                                        placeholder="{{ $placeholder }}" required
+                                                                        class="w-full rounded-xl border border-white/10 bg-white/6 px-3 py-2">
+                                                                @endif
+                                                                @error($key)
+                                                                    <span role="alert"
+                                                                        class="block text-rose-300">{{ $message }}</span>
+                                                                @enderror
+                                                            </div>
+                                                        @endforeach
+                                                        <div class="sm:col-span-2">
+                                                            <button type="submit" wire:loading.attr="disabled"
+                                                                wire:target="saveMetaSettings"
+                                                                class="cursor-pointer disabled:cursor-not-allowed rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-60">Save</button>
+                                                        </div>
+                                                    </form>
+                                                @else
+                                                    <p class="text-sm text-blue-100/75">Save your Assistant Profile
+                                                        first to configure your Meta app.</p>
+                                                @endif
+                                            </section>
                                             <section id="automation-facebook" x-show="activeNode === 'facebook'"
                                                 x-cloak>
                                                 @if ($setupId)
@@ -825,16 +1106,16 @@ new #[Title('My Automation')] class extends Component {
                                                                     class="text-cyan-200 underline">Meta for
                                                                     Developers</a>, select your app, and go to
                                                                 <strong>App settings → Basic → App secret →
-                                                                    Show</strong>.</li>
+                                                                    Show</strong>.
+                                                            </li>
                                                             <li>Get your <strong>Page access token</strong> from the
                                                                 app’s Messenger settings. Enter the connected Facebook
-                                                                Page’s ID and the Graph API version used by your app.
+                                                                Page’s ID.
                                                             </li>
-                                                            <li>Create a random <strong>Webhook verify token</strong>
-                                                                with at least 16 characters. Use letters, numbers,
-                                                                hyphens, or underscores. Enter it here and save your
-                                                                connection.</li>
-                                                            <li>Copy the callback URL that appears below. In Meta’s
+                                                            <li>Save your shared credentials in <strong>Meta App
+                                                                    Settings</strong>, then save the Facebook connection
+                                                                here.</li>
+                                                            <li>Copy the callback URL from Meta App Settings. In Meta’s
                                                                 webhook settings, enter that URL and the same verify
                                                                 token. Subscribe your Page to the <code>messages</code>
                                                                 webhook field.</li>
@@ -842,19 +1123,7 @@ new #[Title('My Automation')] class extends Component {
                                                     </details>
                                                     @if ($facebookCallback)
                                                         <div class="mb-4 space-y-2">
-                                                            <label class="block space-y-1 text-sm">
-                                                                <span>Meta callback URL</span>
-                                                                <input readonly value="{{ $facebookCallback }}"
-                                                                    class="w-full rounded-xl border border-white/10 bg-white/6 px-3 py-2 text-sm">
-                                                            </label>
-                                                            <p class="text-sm text-blue-100/75">Use this URL and the
-                                                                verify token you entered in your Meta app. Subscribe the
-                                                                Page to the messages webhook field.</p>
                                                             @if ($facebookChannel?->enabled)
-                                                                <p role="status" class="text-sm text-emerald-200">
-                                                                    Page {{ $facebookChannel->external_id }} saved.
-                                                                    Live replies require an active subscription to the
-                                                                    webhook in Meta.</p>
                                                                 <button type="button" wire:click="disconnectFacebook"
                                                                     wire:loading.attr="disabled"
                                                                     wire:target="disconnectFacebook"
@@ -863,14 +1132,15 @@ new #[Title('My Automation')] class extends Component {
                                                             @endif
                                                         </div>
                                                     @endif
+                                                    @if (!$features['messenger'])
+                                                        <p class="mb-3 text-sm text-amber-200">Your plan does not
+                                                            include this channel.</p>
+                                                    @endif
                                                     <form wire:submit="connectFacebook"
                                                         class="grid gap-3 sm:grid-cols-2">
                                                         @foreach ([
         'facebookPageId' => ['Facebook Page ID', 'text', $facebookChannel?->external_id ?? 'e.g. 123456789012345'],
-        'facebookGraphVersion' => ['Graph API version', 'text', 'e.g. v23.0'],
         'facebookAccessToken' => ['Page access token', 'password', 'e.g. EAAB…'],
-        'facebookAppSecret' => ['Meta app secret', 'password', 'e.g. a1b2c3d4…'],
-        'facebookVerifyToken' => ['Webhook verify token', 'password', 'e.g. page-verify-your-random-token'],
     ] as $key => [$label, $type, $placeholder])
                                                             <div class="space-y-1 text-sm {{ $key === 'facebookVerifyToken' ? 'sm:col-span-2' : '' }}"
                                                                 wire:key="facebook-field-{{ $key }}">
@@ -933,13 +1203,8 @@ new #[Title('My Automation')] class extends Component {
                                                         <div class="sm:col-span-2">
                                                             <button type="submit" wire:loading.attr="disabled"
                                                                 wire:target="connectFacebook"
-                                                                class="rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-60">
-                                                                <span wire:loading.remove
-                                                                    wire:target="connectFacebook">Save Facebook
-                                                                    connection</span>
-                                                                <span wire:loading
-                                                                    wire:target="connectFacebook">Saving…</span>
-                                                            </button>
+                                                                @disabled(!$features['messenger'])
+                                                                class="cursor-pointer disabled:cursor-not-allowed rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-60">Save</button>
                                                         </div>
                                                     </form>
                                                 @else
@@ -947,10 +1212,185 @@ new #[Title('My Automation')] class extends Component {
                                                         first to connect a Facebook Page.</p>
                                                 @endif
                                             </section>
+                                            <section id="automation-whatsapp" x-show="activeNode === 'whatsapp'"
+                                                x-cloak>
+                                                @if ($setupId)
+                                                    <details wire:ignore
+                                                        class="mb-4 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm">
+                                                        <summary class="cursor-pointer font-semibold text-cyan-200">How
+                                                            to connect WhatsApp Business</summary>
+                                                        <ol class="mt-3 list-decimal space-y-2 pl-5 text-blue-100/80">
+                                                            <li>Get the Phone Number ID and access token from your Meta
+                                                                app’s WhatsApp API setup.</li>
+                                                            <li>Save your shared credentials in <strong>Meta App
+                                                                    Settings</strong> before connecting WhatsApp.</li>
+                                                            <li>Save the connection, copy the callback URL from Meta App
+                                                                Settings, and use the same verify token in Meta.
+                                                                Subscribe the WhatsApp Business Account to the messages
+                                                                webhook field.</li>
+                                                        </ol>
+                                                    </details>
+                                                    @if ($whatsappCallback)
+                                                        <div class="mb-4 space-y-2">
+                                                            @if ($whatsappChannel?->enabled)
+                                                                <p role="status" class="text-sm text-emerald-200">
+                                                                    Phone number ID {{ $whatsappChannel->external_id }}
+                                                                    saved.
+                                                                    Live replies require an active subscription to the
+                                                                    webhook in Meta.</p>
+                                                                <button type="button" wire:click="disconnectWhatsApp"
+                                                                    wire:loading.attr="disabled"
+                                                                    wire:target="disconnectWhatsApp"
+                                                                    class="rounded-lg border border-white/15 px-3 py-2 text-sm">Turn
+                                                                    off live replies</button>
+                                                            @endif
+                                                        </div>
+                                                    @endif
+                                                    @if (!$features['whatsapp'])
+                                                        <p class="mb-3 text-sm text-amber-200">Your plan does not
+                                                            include this channel.</p>
+                                                    @endif
+                                                    <form wire:submit="connectWhatsApp"
+                                                        class="grid gap-3 sm:grid-cols-2">
+                                                        @foreach ([
+        'whatsappPhoneNumberId' => ['WhatsApp phone number ID', 'text', $whatsappChannel?->external_id ?? 'e.g. 123456789012345'],
+        'whatsappAccessToken' => ['WhatsApp access token', 'password', 'e.g. EAAB…'],
+    ] as $key => [$label, $type, $placeholder])
+                                                            <div class="space-y-1 text-sm {{ $key === 'whatsappVerifyToken' ? 'sm:col-span-2' : '' }}"
+                                                                wire:key="whatsapp-field-{{ $key }}">
+                                                                <label
+                                                                    for="{{ $key }}">{{ $label }}</label>
+                                                                @if ($type === 'password')
+                                                                    @php$saved = match ($key) {
+                                                                            'whatsappAccessToken'
+                                                                                => $whatsappChannel?->external_id ===
+                                                                                $whatsappPhoneNumberId,
+                                                                            default => false,
+                                                                    }; @endphp
+                                                                    <div class="relative"
+                                                                        data-saved="{{ $saved ? 'true' : 'false' }}"
+                                                                        x-data="{ visible: false, savedValue: '', loading: false }"
+                                                                        x-on:whatsapp-connection-saved.window="visible = false; savedValue = ''">
+                                                                        <input id="{{ $key }}"
+                                                                            x-ref="value"
+                                                                            :type="visible ? 'text' : 'password'"
+                                                                            wire:model="{{ $key }}"
+                                                                            autocomplete="new-password"
+                                                                            @required(!$saved)
+                                                                            placeholder="{{ $saved ? '••••••••••••' : $placeholder }}"
+                                                                            class="w-full rounded-xl border border-white/10 bg-white/6 py-2 pl-3 pr-11">
+                                                                        <input
+                                                                            x-show="visible && savedValue && !$refs.value.value"
+                                                                            x-cloak :value="savedValue" readonly
+                                                                            aria-label="Saved {{ $label }}"
+                                                                            class="absolute inset-0 w-full rounded-xl border border-white/10 bg-slate-900 py-2 pl-3 pr-11">
+                                                                        <button type="button" :disabled="loading"
+                                                                            :aria-pressed="visible"
+                                                                            :aria-label="(visible ? 'Hide ' : 'Show ') +
+                                                                            @js($label)"
+                                                                            x-on:click="
+                                                                if (visible) { visible = false; savedValue = ''; return; }
+                                                                if ($refs.value.value || $el.parentElement.dataset.saved !== 'true') { visible = true; return; }
+                                                                loading = true;
+                                                                try {
+                                                                    savedValue = await $wire.revealFacebookCredential(@js($key)) || '';
+                                                                    visible = !!savedValue;
+                                                                } finally {
+                                                                    loading = false;
+                                                                }
+                                                            "
+                                                                            class="absolute inset-y-0 right-1 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded-lg text-cyan-200 hover:bg-white/10 disabled:opacity-50">
+                                                                            <span
+                                                                                class="material-symbols-outlined text-lg"
+                                                                                aria-hidden="true"
+                                                                                x-text="visible ? 'visibility_off' : 'visibility'">visibility</span>
+                                                                        </button>
+                                                                    </div>
+                                                                @else
+                                                                    <input id="{{ $key }}" type="text"
+                                                                        wire:model="{{ $key }}"
+                                                                        autocomplete="off"
+                                                                        placeholder="{{ $placeholder }}" required
+                                                                        class="w-full rounded-xl border border-white/10 bg-white/6 px-3 py-2">
+                                                                @endif
+                                                                @error($key)
+                                                                    <span role="alert"
+                                                                        class="block text-rose-300">{{ $message }}</span>
+                                                                @enderror
+                                                            </div>
+                                                        @endforeach
+                                                        <div class="sm:col-span-2">
+                                                            <button type="submit" wire:loading.attr="disabled"
+                                                                wire:target="connectWhatsApp"
+                                                                @disabled(!$features['whatsapp'])
+                                                                class="cursor-pointer disabled:cursor-not-allowed rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 disabled:opacity-60">Save</button>
+                                                        </div>
+                                                    </form>
+                                                @else
+                                                    <p class="text-sm text-blue-100/75">Save your Assistant Profile
+                                                        first to connect a WhatsApp Business number.</p>
+                                                @endif
+                                            </section>
                                         </aside>
                                     </div>
                                 </section>
                             </div>
+                            @if ($setupId)
+                                <section class="mt-6 rounded-2xl border border-white/10 bg-slate-950/50 p-4 sm:p-6">
+                                    <div class="flex flex-wrap items-center justify-between gap-3">
+                                        <h2 class="text-lg font-bold text-white">Orders and appointments</h2>
+                                        <button type="button" wire:click="$refresh" wire:loading.attr="disabled"
+                                            class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/10 px-3 py-2 text-sm text-cyan-200 hover:bg-white/10">
+                                            <span class="material-symbols-outlined text-base"
+                                                aria-hidden="true">refresh</span> Refresh
+                                        </button>
+                                    </div>
+                                    <div class="mt-4 divide-y divide-white/10">
+                                        @forelse ($intakes as $entry)
+                                            @php($contact = $entry->details)
+                                            <details wire:key="intake-{{ $entry->id }}" class="py-3 text-sm">
+                                                <summary class="cursor-pointer text-cyan-200">
+                                                    <span
+                                                        class="font-semibold">{{ $entry->appointment_at ? 'Appointment' : 'Order' }}
+                                                        #{{ $entry->id }}</span>
+                                                    <span class="break-words text-white"> · {{ $contact['name'] }} ·
+                                                        {{ $entry->appointment_at ? $entry->appointment_at->format('M j, Y g:i A') . ' ' . config('app.timezone') : $contact['product'] }}</span>
+                                                    <span
+                                                        class="ml-2 text-xs text-blue-100/70">{{ $entry->channel === 'messenger' ? 'Messenger' : 'WhatsApp' }}</span>
+                                                </summary>
+                                                <dl class="mt-3 grid gap-3 rounded-xl bg-white/5 p-4 sm:grid-cols-2">
+                                                    @foreach (['Email' => $contact['email'], 'Phone' => $contact['phone'], 'Delivery address' => $contact['address'] ?? null, 'Confirmed' => $entry->confirmed_at->format('M j, Y g:i A')] as $label => $value)
+                                                        @if ($value !== null)
+                                                            <div class="min-w-0">
+                                                                <dt class="text-xs text-blue-100/60">
+                                                                    {{ $label }}</dt>
+                                                                <dd class="mt-1 break-words">{{ $value }}</dd>
+                                                            </div>
+                                                        @endif
+                                                    @endforeach
+                                                </dl>
+                                            </details>
+                                        @empty
+                                            <p class="text-sm text-blue-100/65">Confirmed orders and appointments will
+                                                appear here.</p>
+                                        @endforelse
+                                    </div>
+                                    @if ($intakes->hasPages())
+                                        <div class="mt-4 flex items-center justify-between text-sm">
+                                            <button type="button"
+                                                class="cursor-pointer text-cyan-200 disabled:opacity-40"
+                                                wire:click="previousPage('requests')"
+                                                @disabled($intakes->onFirstPage())>Previous</button>
+                                            <span>Page {{ $intakes->currentPage() }} of
+                                                {{ $intakes->lastPage() }}</span>
+                                            <button type="button"
+                                                class="cursor-pointer text-cyan-200 disabled:opacity-40"
+                                                wire:click="nextPage('requests')"
+                                                @disabled(!$intakes->hasMorePages())>Next</button>
+                                        </div>
+                                    @endif
+                                </section>
+                            @endif
                         @else
                             <div
                                 class="rounded-2xl border border-amber-300/20 bg-amber-400/10 p-5 text-sm text-amber-100">

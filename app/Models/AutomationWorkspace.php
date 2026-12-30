@@ -39,6 +39,11 @@ class AutomationWorkspace extends Model
         return $this->hasMany(AutomationSource::class, 'workspace_id');
     }
 
+    public function workflowUsage(): HasMany
+    {
+        return $this->hasMany(AutomationWorkflowUsage::class, 'workspace_id');
+    }
+
     public static function techwave(): self
     {
         return self::query()->firstOrCreate(['key' => 'techwave']);

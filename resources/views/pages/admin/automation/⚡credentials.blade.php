@@ -16,7 +16,6 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
     public array $integration = [
         'n8n_url' => '',
         'meta_version' => '',
-        'api_token' => '',
         'n8n_token' => '',
         'meta_app_secret' => '',
         'meta_verify_token' => '',
@@ -53,7 +52,6 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
         $data = $this->validate([
             'integration.n8n_url' => 'required|url:https|max:2048',
             'integration.meta_version' => ['required', 'regex:/^v[0-9]+\.[0-9]+$/'],
-            'integration.api_token' => 'nullable|string|regex:/^\S+$/|max:4096',
             'integration.n8n_token' => 'nullable|string|regex:/^\S+$/|max:4096',
             'integration.meta_app_secret' => 'nullable|string|regex:/^\S+$/|max:4096',
             'integration.meta_verify_token' => 'nullable|string|regex:/^\S+$/|max:4096',
@@ -65,7 +63,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
             $current->save();
         });
 
-        foreach (['api_token', 'n8n_token', 'meta_app_secret', 'meta_verify_token'] as $key) {
+        foreach (['n8n_token', 'meta_app_secret', 'meta_verify_token'] as $key) {
             $this->integration[$key] = '';
         }
 
@@ -75,7 +73,7 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
 
     public function revealIntegrationSecret(string $key): ?string
     {
-        abort_unless(in_array($key, ['api_token', 'n8n_token', 'meta_app_secret', 'meta_verify_token', 'knowledge_openai_key'], true), 404);
+        abort_unless(in_array($key, ['n8n_token', 'meta_app_secret', 'meta_verify_token', 'knowledge_openai_key'], true), 404);
 
         $value = $this->workspace()->integration_settings[$key] ?? null;
 
@@ -145,18 +143,30 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
         }
         RateLimiter::hit($rateKey, 60);
 
+        $question = 'Do you offer website design and development?';
+        try {
+            $context = app(\App\Services\Automation\AdminAutomation::class)->context($workspace, $question);
+        } catch (\Throwable $e) {
+            report($e);
+            $this->dispatch('toast', message: 'Could not prepare the catalog or knowledge excerpts. Check indexing and embedding settings.', type: 'error');
+            return;
+        }
+
         try {
             $result = Http::withToken($token)
                 ->withoutRedirecting()
                 ->timeout(40)
-                ->post((string) $url->withPath($path), [
-                    'event_id' => 'test-' . Str::uuid(),
-                    'workspace_id' => $workspace->id,
-                    'channel' => 'messenger',
-                    'conversation_id' => null,
-                    'message' => 'Do you offer website design and development?',
-                    'history' => [],
-                ]);
+                ->post(
+                    (string) $url->withPath($path),
+                    [
+                        'event_id' => 'test-' . Str::uuid(),
+                        'workspace_id' => $workspace->id,
+                        'channel' => 'messenger',
+                        'conversation_id' => null,
+                        'message' => $question,
+                        'history' => [],
+                    ] + $context,
+                );
         } catch (ConnectionException) {
             $this->dispatch('toast', message: 'Could not reach n8n or the request timed out.', type: 'error');
             return;
@@ -261,7 +271,8 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                         <label for="automation-n8n-url" class="{{ $labelClass }}">n8n production webhook URL</label>
                         <x-automation.copy-field label="n8n production webhook URL">
                             <input id="automation-n8n-url" type="url" wire:model="integration.n8n_url" required
-                                placeholder="https://n8n.example.com/webhook/automation" class="{{ $fieldClass }}">
+                                placeholder="https://n8n.example.com/webhook/techwave-replies-v2"
+                                class="{{ $fieldClass }}">
                         </x-automation.copy-field>
                         @error('integration.n8n_url')
                             <p class="text-sm text-red-500">{{ $message }}</p>
@@ -291,70 +302,13 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
                 </p>
 
                 <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
-                    @foreach (['api_token' => 'Laravel API bearer token', 'n8n_token' => 'n8n webhook bearer token', 'meta_app_secret' => 'Meta app secret', 'meta_verify_token' => 'Meta webhook verify token'] as $key => $label)
+                    @foreach (['n8n_token' => 'n8n webhook bearer token', 'meta_app_secret' => 'Meta app secret', 'meta_verify_token' => 'Meta webhook verify token'] as $key => $label)
                         @php($saved = in_array($key, $savedIntegrationKeys, true))
-                        <div class="space-y-2" x-data="{
-                            visible: false,
-                            savedToken: '',
-                            loadingToken: false,
-                            enteredToken() { return document.getElementById('automation-{{ $key }}').value; },
-                            secretToCopy() {
-                                return this.enteredToken() || this.savedToken || ({{ $saved ? 'true' : 'false' }} ? this.fetchToken() : '');
-                            },
-                            async fetchToken() {
-                                this.loadingToken = true;
-                                try {
-                                    this.savedToken = await this.$wire.revealIntegrationSecret('{{ $key }}') || '';
-                                    return this.savedToken;
-                                } finally {
-                                    this.loadingToken = false;
-                                }
-                            },
-                        }"
-                            x-on:automation-credentials-saved.window="visible = false; savedToken = ''">
+                        <div @class(['space-y-2', 'md:col-span-2' => $key === 'n8n_token'])>
                             <label for="automation-{{ $key }}"
                                 class="{{ $labelClass }}">{{ $label }}</label>
-                            <x-automation.copy-field :label="$label" value-expression="secretToCopy()"
-                                :with-trailing-action="true">
-                                <div class="relative">
-                                    <input id="automation-{{ $key }}"
-                                        x-show="!(visible && savedToken && !enteredToken())" type="password"
-                                        x-bind:type="visible ? 'text' : 'password'"
-                                        wire:model="integration.{{ $key }}" autocomplete="new-password"
-                                        placeholder="{{ $saved ? '••••••••••••••••' : 'Enter ' . $label }}"
-                                        class="{{ $fieldClass }} pr-24">
-                                    <input x-cloak x-show="visible && savedToken && !enteredToken()"
-                                        x-bind:value="visible && !enteredToken() ? savedToken : ''" readonly
-                                        aria-label="Saved {{ $label }}" class="{{ $fieldClass }} pr-24">
-                                    <button type="button" x-bind:disabled="loadingToken"
-                                        x-bind:aria-label="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
-                                        x-bind:title="visible ? 'Hide {{ $label }}' : 'Show {{ $label }}'"
-                                        x-bind:aria-pressed="visible ? 'true' : 'false'"
-                                        x-on:click="
-                                        if (visible) {
-                                            visible = false;
-                                            return;
-                                        }
-                                        if (enteredToken() || savedToken || !{{ $saved ? 'true' : 'false' }}) {
-                                            visible = true;
-                                            return;
-                                        }
-                                        await fetchToken();
-                                        visible = true;
-                                    "
-                                        class="absolute inset-y-0 right-11 my-auto inline-flex size-9 cursor-pointer items-center justify-center rounded text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50">
-                                        <span class="material-symbols-outlined text-xl" aria-hidden="true"
-                                            x-text="visible ? 'visibility_off' : 'visibility'">visibility</span>
-                                    </button>
-                                </div>
-                            </x-automation.copy-field>
-                            @if ($saved)
-                                <p class="text-xs text-secondary">Saved. Leave blank to keep it or enter a new value to
-                                    replace it.</p>
-                            @endif
-                            @error('integration.' . $key)
-                                <p class="text-sm text-red-500">{{ $message }}</p>
-                            @enderror
+                            <x-automation.secret-field id="automation-{{ $key }}" :label="$label"
+                                model="integration.{{ $key }}" :secret-key="$key" :saved="$saved" />
                         </div>
                     @endforeach
                 </div>
@@ -362,9 +316,9 @@ new #[Layout('layouts.admin-app')] #[Title('Automation Credentials')] class exte
 
             <div class="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
                 <h2 class="text-h3 font-h2 text-on-surface">Test n8n webhook</h2>
-                <p class="mb-6 text-body-sm font-body-sm text-secondary">Enter your n8n test webhook URL and token
-                    above, then click <strong>Listen for
-                        test event</strong> in n8n.</p>
+                <p class="mb-6 text-body-sm font-body-sm text-secondary">Keep the Production URL above. Click
+                    <strong>Listen for test event</strong> in n8n, then send the test request. Laravel uses the
+                    temporary test URL automatically.</p>
                 <button type="button" wire:click="sendTestRequest" wire:loading.attr="disabled"
                     wire:target="sendTestRequest"
                     class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-outline-variant bg-white px-4 py-2 text-sm font-semibold text-on-surface hover:bg-slate-50 disabled:opacity-60">

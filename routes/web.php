@@ -543,6 +543,8 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'role:admin,manager,
 
     Route::livewire('/automation/clients', 'pages::admin.automation.clients')->name('automation.clients');
     Route::livewire('/automation/customer-setups', 'pages::admin.automation.customer-setups')->name('automation.customer-setups');
+    Route::livewire('/automation/customer-setups/{setup}', 'pages::admin.automation.customer-setup-details')
+        ->whereNumber('setup')->name('automation.customer-setups.show');
 
     // Sitemap management
     Route::livewire('/sitemap', 'pages::admin.sitemap.sitemap')->name('settings.sitemap');
