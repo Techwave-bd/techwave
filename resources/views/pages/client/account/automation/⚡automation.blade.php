@@ -1262,7 +1262,7 @@ new #[Title('My Automation')] class extends Component {
                                                                 <label
                                                                     for="{{ $key }}">{{ $label }}</label>
                                                                 @if ($type === 'password')
-                                                                    @php$saved = match ($key) {
+                                                                    @php $saved = match ($key) {
                                                                             'whatsappAccessToken'
                                                                                 => $whatsappChannel?->external_id ===
                                                                                 $whatsappPhoneNumberId,
