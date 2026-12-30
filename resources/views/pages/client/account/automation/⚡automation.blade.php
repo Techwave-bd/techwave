@@ -21,6 +21,7 @@ use Livewire\WithFileUploads;
 
 new #[Title('My Automation')] class extends Component {
     use WithFileUploads;
+    use \Livewire\WithPagination;
 
     private const LANGUAGES = ['Bangla', 'English', 'Banglish'];
 
